@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // aqumae dlc  |  Semi-Matte Liquid Glass + Animated Top-Right Active HUD
+-- // aqumae dlc  |  Frosted Liquid Glass GUI + Ref-Style Active Module List
 -- // =========================================================================
 
 if not game:IsLoaded() then
@@ -19,6 +19,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -100,8 +101,9 @@ App.DefaultConfig = {
     EnableSpeed = false,
     WalkSpeed = 48,
     TweenSpeed = 72,
-    GlassTransparency = 0.42,
+    GlassTransparency = 0.56,
     ShowActiveHud = true,
+    WorldBlur = false,
 }
 
 App.Config = {}
@@ -702,20 +704,28 @@ App.Janitor:Spawn(function()
 end)
 
 -- // -------------------------------------------------------------------------
--- // 5. SEMI-MATTE LIQUID GLASS UI + TOP-RIGHT ACTIVE LIST
+-- // 5. FROSTED LIQUID GLASS UI + REF-STYLE MODULE LIST
 -- // -------------------------------------------------------------------------
 for _, g in ipairs(PlayerGui:GetChildren()) do
     if g.Name == "AqumaeDLC_Gui" then pcall(function() g:Destroy() end) end
 end
 
+local blurEffect = Instance.new("BlurEffect")
+blurEffect.Name = "AqumaeDLC_Blur"
+blurEffect.Size = 0
+blurEffect.Enabled = false
+blurEffect.Parent = Lighting
+App.Janitor:Add(blurEffect)
+
 local Glass = {
-    MatteBase = Color3.fromRGB(16, 18, 22),
-    MatteCard = Color3.fromRGB(32, 36, 43),
-    MatteHover = Color3.fromRGB(44, 49, 58),
-    White = Color3.fromRGB(244, 246, 250),
-    Silver = Color3.fromRGB(190, 196, 206),
-    Dim = Color3.fromRGB(122, 128, 138),
-    Off = Color3.fromRGB(52, 57, 66),
+    FrostedDark = Color3.fromRGB(22, 26, 33),
+    FrostedRow = Color3.fromRGB(34, 39, 49),
+    FrostedActive = Color3.fromRGB(50, 57, 70),
+    FrostedTop = Color3.fromRGB(16, 19, 25),
+    White = Color3.fromRGB(246, 248, 252),
+    Silver = Color3.fromRGB(196, 203, 215),
+    Dim = Color3.fromRGB(132, 139, 152),
+    Off = Color3.fromRGB(56, 62, 74),
 }
 
 local function Tween(inst, info, props)
@@ -724,8 +734,8 @@ local function Tween(inst, info, props)
     return tw
 end
 
-local T_SNAP = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local T_SMOOTH = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local T_SNAP = TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local T_SMOOTH = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 local function Round(inst, r)
     local c = Instance.new("UICorner")
@@ -737,24 +747,26 @@ end
 local function Rim(inst, thick, trans, col)
     local s = Instance.new("UIStroke")
     s.Thickness = thick or 1
-    s.Transparency = trans or 0.58
+    s.Transparency = trans or 0.52
     s.Color = col or Glass.Silver
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
     s.Parent = inst
     return s
 end
 
-local function ApplyMatteGlass(inst, rot)
+-- Матовый рассеянный блик: мягкий верхний засвет + плотная матовая середина
+local function ApplyFrostedGlass(inst, topTrans, midTrans, botTrans)
     local g = Instance.new("UIGradient")
-    g.Rotation = rot or 28
+    g.Rotation = 90
     g.Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(42, 46, 54)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 22, 27)),
+        ColorSequenceKeypoint.new(0.22, Color3.fromRGB(68, 75, 89)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(28, 32, 40)),
     })
     g.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0.88),
-        NumberSequenceKeypoint.new(0.5, 0.96),
-        NumberSequenceKeypoint.new(1, 0.92),
+        NumberSequenceKeypoint.new(0, topTrans or 0.84),
+        NumberSequenceKeypoint.new(0.35, midTrans or 0.94),
+        NumberSequenceKeypoint.new(1, botTrans or 0.90),
     })
     g.Parent = inst
     return g
@@ -769,179 +781,160 @@ ScreenGui.Parent = PlayerGui
 App.Janitor:Add(ScreenGui)
 
 -- ---------------------------------------------------------------------------
--- A) TOP-RIGHT ACTIVE HUD (полуматовая стеклянная панель + плавные анимации)
+-- A) TOP-RIGHT MODULE LIST (как на 3-м фото: плотные строки ступенькой + анимация)
 -- ---------------------------------------------------------------------------
-local ActiveHud = Instance.new("Frame")
-ActiveHud.Name = "TopRightActiveHud"
-ActiveHud.AnchorPoint = Vector2.new(1, 0)
-ActiveHud.Position = UDim2.new(1, -18, 0, 18)
-ActiveHud.Size = UDim2.new(0, 232, 0, 0)
-ActiveHud.AutomaticSize = Enum.AutomaticSize.Y
-ActiveHud.BackgroundColor3 = Glass.MatteBase
-ActiveHud.BackgroundTransparency = 0.42
-ActiveHud.ZIndex = 20
-ActiveHud.Parent = ScreenGui
-Round(ActiveHud, 20)
-Rim(ActiveHud, 1.1, 0.52, Glass.Silver)
-ApplyMatteGlass(ActiveHud, 30)
+local ModListWrap = Instance.new("Frame")
+ModListWrap.Name = "ActiveModuleList"
+ModListWrap.AnchorPoint = Vector2.new(1, 0)
+ModListWrap.Position = UDim2.new(1, -14, 0, 14)
+ModListWrap.Size = UDim2.new(0, 240, 0, 0)
+ModListWrap.AutomaticSize = Enum.AutomaticSize.Y
+ModListWrap.BackgroundTransparency = 1
+ModListWrap.ZIndex = 20
+ModListWrap.Parent = ScreenGui
 
-local HudPad = Instance.new("UIPadding")
-HudPad.PaddingTop = UDim.new(0, 14)
-HudPad.PaddingBottom = UDim.new(0, 14)
-HudPad.PaddingLeft = UDim.new(0, 16)
-HudPad.PaddingRight = UDim.new(0, 16)
-HudPad.Parent = ActiveHud
+local ModListLayout = Instance.new("UIListLayout")
+ModListLayout.Padding = UDim.new(0, 0)
+ModListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+ModListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ModListLayout.Parent = ModListWrap
 
-local HudList = Instance.new("UIListLayout")
-HudList.Padding = UDim.new(0, 8)
-HudList.HorizontalAlignment = Enum.HorizontalAlignment.Left
-HudList.Parent = ActiveHud
+local ModHeader = Instance.new("Frame")
+ModHeader.Name = "Header"
+ModHeader.LayoutOrder = 0
+ModHeader.AnchorPoint = Vector2.new(1, 0)
+ModHeader.Size = UDim2.new(0, 178, 0, 24)
+ModHeader.BackgroundColor3 = Glass.FrostedTop
+ModHeader.BackgroundTransparency = 0.28
+ModHeader.BorderSizePixel = 0
+ModHeader.ZIndex = 22
+ModHeader.Parent = ModListWrap
+Round(ModHeader, 4)
+Rim(ModHeader, 1, 0.45, Glass.Silver)
+ApplyFrostedGlass(ModHeader, 0.80, 0.92, 0.90)
 
-local HudHeader = Instance.new("Frame")
-HudHeader.Size = UDim2.new(1, 0, 0, 20)
-HudHeader.BackgroundTransparency = 1
-HudHeader.ZIndex = 21
-HudHeader.Parent = ActiveHud
+local ModHeaderLbl = Instance.new("TextLabel")
+ModHeaderLbl.Size = UDim2.new(1, -16, 1, 0)
+ModHeaderLbl.Position = UDim2.new(0, 8, 0, 0)
+ModHeaderLbl.BackgroundTransparency = 1
+ModHeaderLbl.Text = "aqumae dlc  |  MODULES"
+ModHeaderLbl.TextColor3 = Glass.White
+ModHeaderLbl.Font = Enum.Font.GothamBold
+ModHeaderLbl.TextSize = 11
+ModHeaderLbl.TextXAlignment = Enum.TextXAlignment.Right
+ModHeaderLbl.ZIndex = 23
+ModHeaderLbl.Parent = ModHeader
 
-local HudTitle = Instance.new("TextLabel")
-HudTitle.Size = UDim2.new(0.5, 0, 1, 0)
-HudTitle.BackgroundTransparency = 1
-HudTitle.Text = "ACTIVE"
-HudTitle.TextColor3 = Glass.Silver
-HudTitle.Font = Enum.Font.GothamBold
-HudTitle.TextSize = 12
-HudTitle.TextXAlignment = Enum.TextXAlignment.Left
-HudTitle.ZIndex = 22
-HudTitle.Parent = HudHeader
+local ModStack = Instance.new("Frame")
+ModStack.Name = "Stack"
+ModStack.LayoutOrder = 1
+ModStack.Size = UDim2.new(1, 0, 0, 0)
+ModStack.AutomaticSize = Enum.AutomaticSize.Y
+ModStack.BackgroundTransparency = 1
+ModStack.ZIndex = 21
+ModStack.Parent = ModListWrap
 
-local HudBrand = Instance.new("TextLabel")
-HudBrand.Size = UDim2.new(0.5, 0, 1, 0)
-HudBrand.Position = UDim2.new(0.5, 0, 0, 0)
-HudBrand.BackgroundTransparency = 1
-HudBrand.Text = "aqumae dlc"
-HudBrand.TextColor3 = Glass.Dim
-HudBrand.Font = Enum.Font.GothamMedium
-HudBrand.TextSize = 11.5
-HudBrand.TextXAlignment = Enum.TextXAlignment.Right
-HudBrand.ZIndex = 22
-HudBrand.Parent = HudHeader
+local ModStackLayout = Instance.new("UIListLayout")
+ModStackLayout.Padding = UDim.new(0, 1)
+ModStackLayout.HorizontalAlignment = Enum.HorizontalAlignment.Right
+ModStackLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ModStackLayout.Parent = ModStack
 
-local HudDivider = Instance.new("Frame")
-HudDivider.Size = UDim2.new(1, 0, 0, 1)
-HudDivider.BackgroundColor3 = Glass.Silver
-HudDivider.BackgroundTransparency = 0.78
-HudDivider.BorderSizePixel = 0
-HudDivider.ZIndex = 21
-HudDivider.Parent = ActiveHud
+local lastModSig = ""
 
-local HudItemsHolder = Instance.new("Frame")
-HudItemsHolder.Size = UDim2.new(1, 0, 0, 0)
-HudItemsHolder.AutomaticSize = Enum.AutomaticSize.Y
-HudItemsHolder.BackgroundTransparency = 1
-HudItemsHolder.ZIndex = 21
-HudItemsHolder.Parent = ActiveHud
-
-local HudItemsLayout = Instance.new("UIListLayout")
-HudItemsLayout.Padding = UDim.new(0, 6)
-HudItemsLayout.Parent = HudItemsHolder
-
-local lastHudSig = ""
-
-local function RebuildActiveHud(force)
-    ActiveHud.Visible = App.Config.ShowActiveHud
+local function RebuildModuleList(force)
+    ModListWrap.Visible = App.Config.ShowActiveHud
     if not App.Config.ShowActiveHud then return end
 
-    local entries = {}
-    if App.Config.AutoFarm then
-        table.insert(entries, { text = "AUTO FARM • " .. Farm.State, lit = true })
-    end
-    if App.Config.AutoDig then
-        table.insert(entries, { text = "AUTO DIG", lit = true })
-    end
-    if App.Config.CollectTokens then
-        table.insert(entries, { text = "TOKENS", lit = true })
-    end
-    if App.Config.PopBubbles then
-        table.insert(entries, { text = "BUBBLES", lit = true })
-    end
-    if App.Config.AutoSprinkler then
-        table.insert(entries, { text = "SPRINKLER", lit = true })
-    end
-    if App.Config.UseConvertersInField then
-        local cList = {}
-        if App.Config.AutoMicro then table.insert(cList, "M") end
-        if App.Config.AutoHoneysuckle then table.insert(cList, "H") end
-        if App.Config.AutoCoconut then table.insert(cList, "C") end
-        local suffix = (#cList > 0) and (" • " .. table.concat(cList, "/")) or ""
-        table.insert(entries, { text = "CONVERTERS" .. suffix, lit = true })
-    end
-    if App.Config.EnableSpeed then
-        table.insert(entries, { text = "SPEED • " .. tostring(App.Config.WalkSpeed), lit = true })
-    end
-    table.insert(entries, { text = "PATTERN • " .. tostring(App.Config.Pattern), lit = false })
+    -- Список всех модулей в порядке длин/приоритета, как плотный стек справа
+    local mods = {
+        { name = "AutoDig", active = App.Config.AutoDig },
+        { name = "CollectTokens", active = App.Config.CollectTokens },
+        { name = "PopBubbles", active = App.Config.PopBubbles },
+        { name = "AutoSprinkler", active = App.Config.AutoSprinkler },
+        { name = "FieldConverters", active = App.Config.UseConvertersInField },
+        { name = "MicroConverter", active = App.Config.AutoMicro },
+        { name = "Honeysuckle", active = App.Config.AutoHoneysuckle },
+        { name = "CoconutConv", active = App.Config.AutoCoconut },
+        { name = "HiveFallback", active = App.Config.HiveConvertFallback },
+        { name = "AutoFarm", active = App.Config.AutoFarm },
+        { name = "CustomSpeed", active = App.Config.EnableSpeed },
+        { name = "Pattern:" .. tostring(App.Config.Pattern), active = true },
+    }
 
     local sigParts = {}
-    for _, item in ipairs(entries) do
-        table.insert(sigParts, item.text .. ":" .. tostring(item.lit))
+    for _, m in ipairs(mods) do
+        table.insert(sigParts, m.name .. "=" .. tostring(m.active))
     end
-    local sig = table.concat(sigParts, "|")
-    if not force and sig == lastHudSig then return end
-    lastHudSig = sig
+    local sig = table.concat(sigParts, ";")
+    if not force and sig == lastModSig then return end
+    lastModSig = sig
 
-    for _, ch in ipairs(HudItemsHolder:GetChildren()) do
+    for _, ch in ipairs(ModStack:GetChildren()) do
         if ch:IsA("Frame") then ch:Destroy() end
     end
 
-    for idx, item in ipairs(entries) do
-        local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, 0, 0, 28)
-        row.BackgroundColor3 = Glass.MatteCard
-        row.BackgroundTransparency = 1
-        row.ZIndex = 22
-        row.Parent = HudItemsHolder
-        Round(row, 10)
+    local order = 0
+    for _, m in ipairs(mods) do
+        if m.active then
+            order = order + 1
+            local bar = Instance.new("Frame")
+            bar.Name = m.name
+            bar.LayoutOrder = order
+            bar.Size = UDim2.new(0, 0, 0, 21)
+            bar.AutomaticSize = Enum.AutomaticSize.X
+            bar.BackgroundColor3 = Glass.FrostedRow
+            bar.BackgroundTransparency = 1
+            bar.BorderSizePixel = 0
+            bar.ZIndex = 22
+            bar.Parent = ModStack
 
-        local dot = Instance.new("Frame")
-        dot.Size = UDim2.new(0, 7, 0, 7)
-        dot.Position = UDim2.new(0, 11, 0.5, -3)
-        dot.BackgroundColor3 = item.lit and Glass.White or Glass.Dim
-        dot.BackgroundTransparency = 1
-        dot.ZIndex = 23
-        dot.Parent = row
-        Round(dot, 4)
+            local accent = Instance.new("Frame")
+            accent.Size = UDim2.new(0, 2, 1, 0)
+            accent.Position = UDim2.new(1, -2, 0, 0)
+            accent.BackgroundColor3 = Glass.White
+            accent.BackgroundTransparency = 1
+            accent.BorderSizePixel = 0
+            accent.ZIndex = 24
+            accent.Parent = bar
 
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -30, 1, 0)
-        lbl.Position = UDim2.new(0, 24, 0, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = item.text
-        lbl.TextColor3 = item.lit and Glass.White or Glass.Silver
-        lbl.TextTransparency = 1
-        lbl.Font = Enum.Font.GothamMedium
-        lbl.TextSize = 12
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.ZIndex = 23
-        lbl.Parent = row
+            local pad = Instance.new("UIPadding")
+            pad.PaddingLeft = UDim.new(0, 10)
+            pad.PaddingRight = UDim.new(0, 10)
+            pad.Parent = bar
 
-        local targetBg = item.lit and 0.42 or 0.65
-        App.Janitor:Spawn(function()
-            task.wait((idx - 1) * 0.02)
-            if not row.Parent then return end
-            Tween(row, T_SMOOTH, { BackgroundTransparency = targetBg })
-            Tween(dot, T_SMOOTH, { BackgroundTransparency = 0 })
-            Tween(lbl, T_SMOOTH, { TextTransparency = 0 })
-        end)
+            local txt = Instance.new("TextLabel")
+            txt.Size = UDim2.new(0, 0, 1, 0)
+            txt.AutomaticSize = Enum.AutomaticSize.X
+            txt.BackgroundTransparency = 1
+            txt.Text = m.name
+            txt.TextColor3 = Glass.White
+            txt.TextTransparency = 1
+            txt.Font = Enum.Font.GothamMedium
+            txt.TextSize = 11.5
+            txt.TextXAlignment = Enum.TextXAlignment.Right
+            txt.ZIndex = 23
+            txt.Parent = bar
+
+            App.Janitor:Spawn(function()
+                task.wait((order - 1) * 0.018)
+                if not bar.Parent then return end
+                Tween(bar, T_SMOOTH, { BackgroundTransparency = 0.42 })
+                Tween(accent, T_SMOOTH, { BackgroundTransparency = 0.15 })
+                Tween(txt, T_SMOOTH, { TextTransparency = 0 })
+            end)
+        end
     end
 end
 
 -- ---------------------------------------------------------------------------
--- B) MAIN SEMI-MATTE LIQUID GLASS WINDOW
+-- B) MAIN FROSTED LIQUID GLASS MENU (матовый полупрозрачный фон + плавность)
 -- ---------------------------------------------------------------------------
 local RootOverlay = Instance.new("Frame")
 RootOverlay.Name = "AqumaeMainDock"
 RootOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
-RootOverlay.Position = UDim2.new(0.42, 0, 0.5, 0)
-RootOverlay.Size = UDim2.new(0, 420, 0, 470)
+RootOverlay.Position = UDim2.new(0.28, 0, 0.5, 0)
+RootOverlay.Size = UDim2.new(0, 410, 0, 456)
 RootOverlay.BackgroundTransparency = 1
 RootOverlay.ZIndex = 5
 RootOverlay.Parent = ScreenGui
@@ -950,14 +943,14 @@ local PillHeader = Instance.new("Frame")
 PillHeader.Name = "BrandPill"
 PillHeader.AnchorPoint = Vector2.new(0.5, 0)
 PillHeader.Position = UDim2.new(0.5, 0, 0, 0)
-PillHeader.Size = UDim2.new(0, 196, 0, 44)
-PillHeader.BackgroundColor3 = Glass.MatteBase
-PillHeader.BackgroundTransparency = 0.38
+PillHeader.Size = UDim2.new(0, 184, 0, 40)
+PillHeader.BackgroundColor3 = Glass.FrostedDark
+PillHeader.BackgroundTransparency = 0.48
 PillHeader.ZIndex = 6
 PillHeader.Parent = RootOverlay
-Round(PillHeader, 22)
-Rim(PillHeader, 1.1, 0.50, Glass.Silver)
-ApplyMatteGlass(PillHeader, 22)
+Round(PillHeader, 14)
+Rim(PillHeader, 1.1, 0.48, Glass.Silver)
+ApplyFrostedGlass(PillHeader, 0.80, 0.92, 0.90)
 
 local BrandTitle = Instance.new("TextLabel")
 BrandTitle.Size = UDim2.new(1, 0, 1, 0)
@@ -965,74 +958,74 @@ BrandTitle.BackgroundTransparency = 1
 BrandTitle.Text = "aqumae dlc"
 BrandTitle.TextColor3 = Glass.White
 BrandTitle.Font = Enum.Font.GothamBold
-BrandTitle.TextSize = 16
+BrandTitle.TextSize = 15
 BrandTitle.TextXAlignment = Enum.TextXAlignment.Center
 BrandTitle.ZIndex = 7
 BrandTitle.Parent = PillHeader
 
 local GlassIsland = Instance.new("Frame")
 GlassIsland.Name = "GlassControlIsland"
-GlassIsland.Position = UDim2.new(0, 0, 0, 58)
-GlassIsland.Size = UDim2.new(1, 0, 1, -58)
-GlassIsland.BackgroundColor3 = Glass.MatteBase
-GlassIsland.BackgroundTransparency = tonumber(App.Config.GlassTransparency) or 0.42
+GlassIsland.Position = UDim2.new(0, 0, 0, 50)
+GlassIsland.Size = UDim2.new(1, 0, 1, -50)
+GlassIsland.BackgroundColor3 = Glass.FrostedDark
+GlassIsland.BackgroundTransparency = tonumber(App.Config.GlassTransparency) or 0.56
 GlassIsland.ClipsDescendants = true
 GlassIsland.ZIndex = 6
 GlassIsland.Parent = RootOverlay
-Round(GlassIsland, 24)
-Rim(GlassIsland, 1.1, 0.55, Glass.Silver)
-ApplyMatteGlass(GlassIsland, 35)
+Round(GlassIsland, 18)
+Rim(GlassIsland, 1.1, 0.50, Glass.Silver)
+ApplyFrostedGlass(GlassIsland, 0.82, 0.94, 0.90)
 
 local PollenArea = Instance.new("Frame")
-PollenArea.Position = UDim2.new(0, 18, 1, -46)
-PollenArea.Size = UDim2.new(1, -36, 0, 32)
+PollenArea.Position = UDim2.new(0, 16, 1, -44)
+PollenArea.Size = UDim2.new(1, -32, 0, 30)
 PollenArea.BackgroundTransparency = 1
 PollenArea.ZIndex = 7
 PollenArea.Parent = GlassIsland
 
 local PollenCaption = Instance.new("TextLabel")
-PollenCaption.Size = UDim2.new(0.5, 0, 0, 14)
+PollenCaption.Size = UDim2.new(0.5, 0, 0, 13)
 PollenCaption.BackgroundTransparency = 1
 PollenCaption.Text = "POLLEN"
 PollenCaption.TextColor3 = Glass.Silver
 PollenCaption.Font = Enum.Font.GothamBold
-PollenCaption.TextSize = 10.5
+PollenCaption.TextSize = 10
 PollenCaption.TextXAlignment = Enum.TextXAlignment.Left
 PollenCaption.ZIndex = 8
 PollenCaption.Parent = PollenArea
 
 local PollenPctLbl = Instance.new("TextLabel")
-PollenPctLbl.Size = UDim2.new(0.5, 0, 0, 14)
+PollenPctLbl.Size = UDim2.new(0.5, 0, 0, 13)
 PollenPctLbl.Position = UDim2.new(0.5, 0, 0, 0)
 PollenPctLbl.BackgroundTransparency = 1
 PollenPctLbl.Text = "0%"
 PollenPctLbl.TextColor3 = Glass.White
 PollenPctLbl.Font = Enum.Font.GothamBold
-PollenPctLbl.TextSize = 10.5
+PollenPctLbl.TextSize = 10
 PollenPctLbl.TextXAlignment = Enum.TextXAlignment.Right
 PollenPctLbl.ZIndex = 8
 PollenPctLbl.Parent = PollenArea
 
 local PollenTrack = Instance.new("Frame")
-PollenTrack.Position = UDim2.new(0, 0, 0, 18)
-PollenTrack.Size = UDim2.new(1, 0, 0, 8)
-PollenTrack.BackgroundColor3 = Glass.MatteCard
-PollenTrack.BackgroundTransparency = 0.45
+PollenTrack.Position = UDim2.new(0, 0, 0, 17)
+PollenTrack.Size = UDim2.new(1, 0, 0, 7)
+PollenTrack.BackgroundColor3 = Glass.FrostedRow
+PollenTrack.BackgroundTransparency = 0.50
 PollenTrack.ZIndex = 8
 PollenTrack.Parent = PollenArea
-Round(PollenTrack, 4)
-Rim(PollenTrack, 1, 0.72, Glass.Silver)
+Round(PollenTrack, 3)
+Rim(PollenTrack, 1, 0.68, Glass.Silver)
 
 local PollenFill = Instance.new("Frame")
 PollenFill.Size = UDim2.new(0, 0, 1, 0)
 PollenFill.BackgroundColor3 = Glass.White
 PollenFill.ZIndex = 9
 PollenFill.Parent = PollenTrack
-Round(PollenFill, 4)
+Round(PollenFill, 3)
 
 local TabBar = Instance.new("Frame")
-TabBar.Position = UDim2.new(0, 18, 0, 14)
-TabBar.Size = UDim2.new(1, -36, 0, 32)
+TabBar.Position = UDim2.new(0, 16, 0, 14)
+TabBar.Size = UDim2.new(1, -32, 0, 30)
 TabBar.BackgroundTransparency = 1
 TabBar.ZIndex = 7
 TabBar.Parent = GlassIsland
@@ -1043,8 +1036,8 @@ TabLay.Padding = UDim.new(0, 8)
 TabLay.Parent = TabBar
 
 local ScrollArea = Instance.new("ScrollingFrame")
-ScrollArea.Position = UDim2.new(0, 18, 0, 54)
-ScrollArea.Size = UDim2.new(1, -36, 1, -110)
+ScrollArea.Position = UDim2.new(0, 16, 0, 52)
+ScrollArea.Size = UDim2.new(1, -32, 1, -104)
 ScrollArea.BackgroundTransparency = 1
 ScrollArea.BorderSizePixel = 0
 ScrollArea.ScrollBarThickness = 2
@@ -1067,32 +1060,32 @@ local function CreatePage(name)
     holder.Parent = ScrollArea
 
     local lay = Instance.new("UIListLayout")
-    lay.Padding = UDim.new(0, 8)
+    lay.Padding = UDim.new(0, 7)
     lay.Parent = holder
     Pages[name] = holder
 
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(0, 88, 1, 0)
-    btn.BackgroundColor3 = Glass.MatteCard
+    btn.Size = UDim2.new(0, 86, 1, 0)
+    btn.BackgroundColor3 = Glass.FrostedRow
     btn.BackgroundTransparency = 0.62
     btn.Text = name
     btn.TextColor3 = Glass.Dim
     btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 11.5
+    btn.TextSize = 11
     btn.ZIndex = 8
     btn.Parent = TabBar
-    Round(btn, 10)
-    local st = Rim(btn, 1, 0.75, Glass.Silver)
+    Round(btn, 9)
+    local st = Rim(btn, 1, 0.72, Glass.Silver)
     TabBtns[name] = { btn = btn, stroke = st }
 
     btn.MouseEnter:Connect(function()
         if not Pages[name].Visible then
-            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.48 })
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.FrostedActive, BackgroundTransparency = 0.48 })
         end
     end)
     btn.MouseLeave:Connect(function()
         if not Pages[name].Visible then
-            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.62 })
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.FrostedRow, BackgroundTransparency = 0.62 })
         end
     end)
 
@@ -1102,11 +1095,11 @@ local function CreatePage(name)
             p.Visible = act
             Tween(TabBtns[k].btn, T_SNAP, {
                 TextColor3 = act and Glass.White or Glass.Dim,
-                BackgroundColor3 = act and Glass.MatteHover or Glass.MatteCard,
-                BackgroundTransparency = act and 0.36 or 0.62,
+                BackgroundColor3 = act and Glass.FrostedActive or Glass.FrostedRow,
+                BackgroundTransparency = act and 0.42 or 0.62,
             })
             Tween(TabBtns[k].stroke, T_SNAP, {
-                Transparency = act and 0.45 or 0.78,
+                Transparency = act and 0.42 or 0.75,
             })
         end
     end)
@@ -1116,51 +1109,51 @@ end
 
 local function AddToggle(page, label, key, onChange)
     local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.MatteCard
-    row.BackgroundTransparency = 0.45
+    row.Size = UDim2.new(1, 0, 0, 40)
+    row.BackgroundColor3 = Glass.FrostedRow
+    row.BackgroundTransparency = 0.52
     row.Text = ""
     row.AutoButtonColor = false
     row.ZIndex = 8
     row.Parent = page
-    Round(row, 14)
-    local rowRim = Rim(row, 1, 0.70, Glass.Silver)
+    Round(row, 11)
+    local rowRim = Rim(row, 1, 0.66, Glass.Silver)
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -68, 1, 0)
+    lbl.Size = UDim2.new(1, -66, 1, 0)
     lbl.Position = UDim2.new(0, 14, 0, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = label
     lbl.TextColor3 = Glass.White
     lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 13
+    lbl.TextSize = 12.5
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.ZIndex = 9
     lbl.Parent = row
 
     local pill = Instance.new("Frame")
-    pill.Size = UDim2.new(0, 42, 0, 22)
-    pill.Position = UDim2.new(1, -54, 0.5, -11)
+    pill.Size = UDim2.new(0, 40, 0, 20)
+    pill.Position = UDim2.new(1, -52, 0.5, -10)
     pill.BackgroundColor3 = App.Config[key] and Glass.Silver or Glass.Off
     pill.ZIndex = 9
     pill.Parent = row
-    Round(pill, 11)
+    Round(pill, 10)
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 16, 0, 16)
-    knob.Position = App.Config[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
-    knob.BackgroundColor3 = App.Config[key] and Glass.MatteBase or Glass.White
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = App.Config[key] and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    knob.BackgroundColor3 = App.Config[key] and Glass.FrostedDark or Glass.White
     knob.ZIndex = 10
     knob.Parent = pill
-    Round(knob, 8)
+    Round(knob, 7)
 
     row.MouseEnter:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.36 })
-        Tween(rowRim, T_SNAP, { Transparency = 0.52 })
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.FrostedActive, BackgroundTransparency = 0.42 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.48 })
     end)
     row.MouseLeave:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.45 })
-        Tween(rowRim, T_SNAP, { Transparency = 0.70 })
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.FrostedRow, BackgroundTransparency = 0.52 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.66 })
     end)
 
     row.MouseButton1Click:Connect(function()
@@ -1168,35 +1161,35 @@ local function AddToggle(page, label, key, onChange)
         local on = App.Config[key]
         Tween(pill, T_SNAP, { BackgroundColor3 = on and Glass.Silver or Glass.Off })
         Tween(knob, T_SNAP, {
-            Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
-            BackgroundColor3 = on and Glass.MatteBase or Glass.White,
+            Position = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7),
+            BackgroundColor3 = on and Glass.FrostedDark or Glass.White,
         })
         App.SaveConfig()
-        RebuildActiveHud(false)
+        RebuildModuleList(false)
         if onChange then onChange(on) end
     end)
 end
 
 local function AddCycle(page, label, options, key, onChange)
     local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.MatteCard
-    row.BackgroundTransparency = 0.45
+    row.Size = UDim2.new(1, 0, 0, 40)
+    row.BackgroundColor3 = Glass.FrostedRow
+    row.BackgroundTransparency = 0.52
     row.Text = ""
     row.AutoButtonColor = false
     row.ZIndex = 8
     row.Parent = page
-    Round(row, 14)
-    local rowRim = Rim(row, 1, 0.70, Glass.Silver)
+    Round(row, 11)
+    local rowRim = Rim(row, 1, 0.66, Glass.Silver)
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -28, 1, 0)
+    lbl.Size = UDim2.new(1, -26, 1, 0)
     lbl.Position = UDim2.new(0, 14, 0, 0)
     lbl.BackgroundTransparency = 1
     lbl.Text = label .. "  •  " .. tostring(App.Config[key])
     lbl.TextColor3 = Glass.White
     lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 13
+    lbl.TextSize = 12.5
     lbl.TextXAlignment = Enum.TextXAlignment.Left
     lbl.ZIndex = 9
     lbl.Parent = row
@@ -1207,25 +1200,25 @@ local function AddCycle(page, label, options, key, onChange)
     end
 
     row.MouseEnter:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.36 })
-        Tween(rowRim, T_SNAP, { Transparency = 0.52 })
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.FrostedActive, BackgroundTransparency = 0.42 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.48 })
     end)
     row.MouseLeave:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.45 })
-        Tween(rowRim, T_SNAP, { Transparency = 0.70 })
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.FrostedRow, BackgroundTransparency = 0.52 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.66 })
     end)
 
     row.MouseButton1Click:Connect(function()
         idx = (idx % #options) + 1
         App.Config[key] = options[idx]
         lbl.Text = label .. "  •  " .. tostring(App.Config[key])
-        Tween(row, T_SNAP, { BackgroundTransparency = 0.28 })
+        Tween(row, T_SNAP, { BackgroundTransparency = 0.34 })
         App.Janitor:Spawn(function()
-            task.wait(0.1)
-            if row.Parent then Tween(row, T_SNAP, { BackgroundTransparency = 0.45 }) end
+            task.wait(0.09)
+            if row.Parent then Tween(row, T_SNAP, { BackgroundTransparency = 0.52 }) end
         end)
         App.SaveConfig()
-        RebuildActiveHud(false)
+        RebuildModuleList(false)
         if onChange then onChange(App.Config[key]) end
     end)
 end
@@ -1237,9 +1230,9 @@ local pHud = CreatePage("GLASS")
 
 Pages.FARM.Visible = true
 TabBtns.FARM.btn.TextColor3 = Glass.White
-TabBtns.FARM.btn.BackgroundColor3 = Glass.MatteHover
-TabBtns.FARM.btn.BackgroundTransparency = 0.36
-TabBtns.FARM.stroke.Transparency = 0.45
+TabBtns.FARM.btn.BackgroundColor3 = Glass.FrostedActive
+TabBtns.FARM.btn.BackgroundTransparency = 0.42
+TabBtns.FARM.stroke.Transparency = 0.42
 
 AddToggle(pMain, "AUTO FARM", "AutoFarm", function(v)
     if v then
@@ -1268,10 +1261,28 @@ AddToggle(pMove, "CUSTOM WALKSPEED", "EnableSpeed")
 AddCycle(pMove, "WALKSPEED", { 32, 48, 64, 80 }, "WalkSpeed")
 AddCycle(pMove, "TWEEN SPEED", { 50, 65, 72, 88 }, "TweenSpeed")
 
-AddToggle(pHud, "TOP-RIGHT ACTIVE HUD", "ShowActiveHud")
-AddCycle(pHud, "GLASS OPACITY", { 0.34, 0.42, 0.50, 0.58 }, "GlassTransparency", function(val)
+AddToggle(pHud, "MODULE LIST HUD", "ShowActiveHud")
+AddToggle(pHud, "WORLD BLUR", "WorldBlur", function(enabled)
+    blurEffect.Enabled = enabled
+    Tween(blurEffect, T_SMOOTH, { Size = enabled and 10 or 0 })
+end)
+AddCycle(pHud, "FROST OPACITY", { 0.48, 0.56, 0.64, 0.72 }, "GlassTransparency", function(val)
     Tween(GlassIsland, T_SMOOTH, { BackgroundTransparency = val })
 end)
+
+local function syncBlurState()
+    if App.Config.WorldBlur and RootOverlay.Visible then
+        blurEffect.Enabled = true
+        Tween(blurEffect, T_SMOOTH, { Size = 10 })
+    else
+        local tw = Tween(blurEffect, T_SNAP, { Size = 0 })
+        tw.Completed:Connect(function()
+            if not App.Config.WorldBlur or not RootOverlay.Visible then
+                blurEffect.Enabled = false
+            end
+        end)
+    end
+end
 
 local dragging, dragStart, startPos = false, nil, nil
 PillHeader.InputBegan:Connect(function(inp)
@@ -1285,8 +1296,8 @@ UserInputService.InputChanged:Connect(function(inp)
     if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
         local d = inp.Position - dragStart
         local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
-        local targetX = math.clamp(startPos.X.Offset + d.X, 220, math.max(220, vp.X - 220))
-        local targetY = math.clamp(startPos.Y.Offset + d.Y, 240, math.max(240, vp.Y - 240))
+        local targetX = math.clamp(startPos.X.Offset + d.X, 215, math.max(215, vp.X - 215))
+        local targetY = math.clamp(startPos.Y.Offset + d.Y, 235, math.max(235, vp.Y - 235))
         RootOverlay.Position = UDim2.new(0, targetX, 0, targetY)
     end
 end)
@@ -1302,10 +1313,12 @@ UserInputService.InputBegan:Connect(function(inp, gp)
         menuOpen = not menuOpen
         if menuOpen then
             RootOverlay.Visible = true
-            RootOverlay.Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 16)
+            RootOverlay.Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 14)
             Tween(RootOverlay, T_SMOOTH, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 0) })
+            syncBlurState()
         else
-            local tw = Tween(RootOverlay, T_SNAP, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 16) })
+            syncBlurState()
+            local tw = Tween(RootOverlay, T_SNAP, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 14) })
             tw.Completed:Connect(function()
                 if not menuOpen then RootOverlay.Visible = false end
             end)
@@ -1313,7 +1326,8 @@ UserInputService.InputBegan:Connect(function(inp, gp)
     end
 end)
 
-RebuildActiveHud(true)
+RebuildModuleList(true)
+syncBlurState()
 
 App.Janitor:Spawn(function()
     while App.Alive() do
@@ -1322,7 +1336,7 @@ App.Janitor:Spawn(function()
         local pct = math.floor(ratio * 100)
         PollenPctLbl.Text = string.format("%d%%", pct)
         Tween(PollenFill, T_SNAP, { Size = UDim2.new(ratio, 0, 1, 0) })
-        RebuildActiveHud(false)
+        RebuildModuleList(false)
         task.wait(0.35)
     end
 end)
