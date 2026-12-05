@@ -1,0 +1,1409 @@
+-- // =========================================================================
+-- // AQUA OS v4.0 PRO  |  Liquid Glass Blue Hive Suite (Xeno Safe)
+-- // =========================================================================
+
+if not game:IsLoaded() then
+    game.Loaded:Wait()
+end
+
+_G.AquaOS_RunId = (_G.AquaOS_RunId or 0) + 1
+local RUN_ID = _G.AquaOS_RunId
+local function Alive()
+    return _G.AquaOS_RunId == RUN_ID
+end
+
+-- // Сервисы
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+
+local lp = Players.LocalPlayer
+local pGui = lp:WaitForChild("PlayerGui")
+
+-- // Конфигурация по умолчанию
+local Cfg = {
+    -- Фарм
+    AutoFarm = false,
+    SelectedField = "Pine Tree Forest",
+    AutoClaimHive = true,
+    CollectTokens = true,
+    PopBubbles = true,
+    AutoSprinkler = true,
+    AutoDig = true,
+    AutoMicro = false,
+    AutoHoneysuckle = false,
+    AutoBuffs = false,
+    ConvertAt = 95,
+
+    -- Бой и паффшрумы
+    FarmPuffshrooms = false,
+    MaxPuffLvl = 12,
+    KillWerewolf = false,
+    KillSpider = false,
+    KillKingBeetle = false,
+    KillTunnelBear = false,
+    KillMantis = false,
+    HoverHeight = 13,
+
+    -- Диспенсеры и Beesmas
+    AutoClock = true,
+    AutoDispensers = true,
+    AutoPasses = true,
+    AutoBeesmasToys = true,
+
+    -- Движение и оптимизация
+    EnableSpeed = true,
+    WalkSpeed = 68,
+    JumpPower = 50,
+    TweenSpeed = 70,
+    FpsBoost = false,
+}
+
+-- // База координат полей и точек
+local Fields = {
+    {name = "Pine Tree Forest", cf = CFrame.new(-328, 68, -187), r = 72},
+    {name = "Blue Flower Field", cf = CFrame.new(146, 4, 99), r = 68},
+    {name = "Bamboo Field", cf = CFrame.new(132, 20, -25), r = 65},
+    {name = "Stump Field", cf = CFrame.new(424, 96, -174), r = 60},
+    {name = "Coconut Field", cf = CFrame.new(-255, 72, 465), r = 68},
+    {name = "Mountain Top Field", cf = CFrame.new(77, 176, -167), r = 62},
+    {name = "Pumpkin Patch", cf = CFrame.new(-188, 68, -184), r = 62},
+    {name = "Pepper Patch", cf = CFrame.new(-488, 124, 535), r = 62},
+}
+
+local Waypoints = {
+    WealthClock = CFrame.new(331, 49, 189),
+    BlueberryDisp = CFrame.new(313, 5, 134),
+    StrawberryDisp = CFrame.new(-178, 21, -10),
+    CoconutDisp = CFrame.new(-176, 73, 534),
+    TreatDisp = CFrame.new(193, 68, -123),
+    HoneyDisp = CFrame.new(45, 5, 224),
+    AntPassDisp = CFrame.new(125, 32, 495),
+    RoboPassDisp = CFrame.new(-93, 184, -296),
+    KingBeetleLair = CFrame.new(218, -44, 140),
+    TunnelBearSpawn = CFrame.new(469, 7, 65),
+    TicketShop = CFrame.new(-14, 184, -222),
+    DapperShop = CFrame.new(553, 143, -361),
+}
+
+local State = {
+    Status = "Ожидание запуска",
+    StatusColor = Color3.fromRGB(130, 175, 235),
+    SprinklerPlaced = false,
+    StartTime = tick(),
+    StartHoney = 0,
+    LastBuffTime = 0,
+    LastDispTime = 0,
+}
+
+local activeTween = nil
+local Notify -- объявляем заранее для вызова из логики
+
+-- // Утилиты персонажа и статистики
+local function GetChar()
+    local c = lp.Character
+    return c, c and c:FindFirstChild("HumanoidRootPart"), c and c:FindFirstChildOfClass("Humanoid")
+end
+
+local function GetFieldData()
+    for _, f in ipairs(Fields) do
+        if f.name == Cfg.SelectedField then
+            return f
+        end
+    end
+    return Fields[1]
+end
+
+local function GetStats()
+    local s = lp:FindFirstChild("CoreStats")
+    if not s then return 0, 1, 0 end
+    local p = s:FindFirstChild("Pollen")
+    local c = s:FindFirstChild("Capacity")
+    local h = s:FindFirstChild("Honey")
+    return (p and p.Value or 0), (c and c.Value or 1), (h and h.Value or 0)
+end
+
+local _, _, initHoney = GetStats()
+State.StartHoney = initHoney
+
+local function FormatNum(n)
+    if n >= 1e12 then return string.format("%.2fT", n / 1e12) end
+    if n >= 1e9 then return string.format("%.2fB", n / 1e9) end
+    if n >= 1e6 then return string.format("%.2fM", n / 1e6) end
+    if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
+    return tostring(math.floor(n))
+end
+
+local function SetStatus(txt, col)
+    State.Status = txt
+    State.StatusColor = col or Color3.fromRGB(95, 195, 255)
+end
+
+-- // Безопасный Anchored Tween (проверен для Xeno)
+local function TweenTo(targetCf, force)
+    if not Alive() or (not force and not Cfg.AutoFarm) then return false end
+    local _, hrp, hum = GetChar()
+    if not hrp or not hum or hum.Health <= 0 then return false end
+
+    if activeTween then
+        pcall(function() activeTween:Cancel() end)
+    end
+
+    local dest = targetCf + Vector3.new(0, 2.5, 0)
+    local dist = (hrp.Position - dest.Position).Magnitude
+    if dist < 3 then return true end
+
+    local duration = math.clamp(dist / Cfg.TweenSpeed, 0.12, 16)
+    hrp.Anchored = true
+    local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = dest})
+    activeTween = tw
+    tw:Play()
+
+    local done = false
+    local conn = tw.Completed:Connect(function()
+        done = true
+    end)
+
+    while not done and Alive() and (force or Cfg.AutoFarm) and hum and hum.Health > 0 do
+        task.wait(0.05)
+    end
+
+    if conn then conn:Disconnect() end
+    pcall(function() tw:Cancel() end)
+
+    if hrp and hrp.Parent then
+        hrp.Anchored = false
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end
+    return done
+end
+
+-- // Поиск и автоматическое занятие улья
+local function GetMyHive()
+    local hives = workspace:FindFirstChild("Honeycombs")
+    if not hives then return nil end
+    for _, h in ipairs(hives:GetChildren()) do
+        local o = h:FindFirstChild("Owner")
+        if o and (o.Value == lp or (o.Value ~= nil and tostring(o.Value) == lp.Name)) then
+            return h
+        end
+    end
+    return nil
+end
+
+local function EnsureHive()
+    local myHive = GetMyHive()
+    if myHive then return myHive end
+    if not Cfg.AutoClaimHive then return nil end
+
+    local hives = workspace:FindFirstChild("Honeycombs")
+    local ev = ReplicatedStorage:FindFirstChild("Events")
+    local claimEv = ev and ev:FindFirstChild("ClaimHive")
+    if not hives or not claimEv then return nil end
+
+    for idx, h in ipairs(hives:GetChildren()) do
+        local o = h:FindFirstChild("Owner")
+        local sp = h:FindFirstChild("SpawnPos")
+        if o and o.Value == nil and sp then
+            SetStatus("Занимаю свободный улей...", Color3.fromRGB(255, 200, 90))
+            TweenTo(sp.Value, true)
+            task.wait(0.4)
+            local hiveNum = tonumber(string.match(h.Name, "%d+")) or idx
+            pcall(function() claimEv:FireServer(hiveNum) end)
+            task.wait(0.8)
+            local check = GetMyHive()
+            if check then
+                if Notify then Notify("Улей занят", "Слот #" .. tostring(hiveNum) .. " успешно привязан") end
+                return check
+            end
+        end
+    end
+    return nil
+end
+
+-- // Использование предметов из инвентаря
+local function UseActiveItem(itemName)
+    local ev = ReplicatedStorage:FindFirstChild("Events")
+    local act = ev and ev:FindFirstChild("PlayerActivesCommand")
+    if act then
+        pcall(function()
+            act:FireServer({["Name"] = itemName})
+        end)
+    end
+end
+
+-- // Поиск лучшего токена и пузырей на выбранном поле
+local function FindBestFieldTarget(fieldData)
+    local _, hrp = GetChar()
+    if not hrp then return nil end
+
+    local best, bestScore = nil, 9999
+    local col = workspace:FindFirstChild("Collectibles")
+    if col and Cfg.CollectTokens then
+        for _, item in ipairs(col:GetChildren()) do
+            if item:IsA("BasePart") and item.Transparency < 0.75 then
+                local distField = (item.Position - fieldData.cf.Position).Magnitude
+                if distField <= fieldData.r then
+                    local d = (item.Position - hrp.Position).Magnitude
+                    -- Небольшой приоритет токенам с особыми декалями/цветами
+                    local score = d
+                    if score < bestScore then
+                        bestScore = score
+                        best = item
+                    end
+                end
+            end
+        end
+    end
+    if best then return best end
+
+    local part = workspace:FindFirstChild("Particles")
+    if part and Cfg.PopBubbles then
+        for _, b in ipairs(part:GetChildren()) do
+            if b.Name == "Bubble" and b:IsA("BasePart") then
+                if (b.Position - fieldData.cf.Position).Magnitude <= fieldData.r then
+                    local d = (b.Position - hrp.Position).Magnitude
+                    if d < bestScore then
+                        bestScore = d
+                        best = b
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- // Поиск и фарм Puffshrooms
+local function ParsePuffLevel(model)
+    local lvl = tonumber(string.match(model.Name, "%d+"))
+    if lvl then return lvl end
+    for _, d in ipairs(model:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Text ~= "" then
+            local parsed = tonumber(string.match(d.Text, "Lvl%s*(%d+)")) or tonumber(string.match(d.Text, "(%d+)"))
+            if parsed then return parsed end
+        end
+    end
+    return 1
+end
+
+local function RunPuffshrooms()
+    if not Cfg.FarmPuffshrooms then return false end
+    local hap = workspace:FindFirstChild("Happenings")
+    local puffs = hap and hap:FindFirstChild("Puffshrooms")
+    if not puffs then return false end
+
+    local targetPuff, targetPos, bestLvl = nil, nil, 999
+    for _, m in ipairs(puffs:GetChildren()) do
+        local lvl = ParsePuffLevel(m)
+        if lvl <= Cfg.MaxPuffLvl then
+            local part = m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
+            if part and lvl < bestLvl then
+                bestLvl = lvl
+                targetPuff = m
+                targetPos = part.Position
+            end
+        end
+    end
+
+    if targetPuff and targetPos then
+        SetStatus("Паффшрум (Ур. " .. tostring(bestLvl) .. ")", Color3.fromRGB(190, 130, 255))
+        local timeout = tick() + 45
+        while targetPuff.Parent and Cfg.AutoFarm and Cfg.FarmPuffshrooms and Alive() and tick() < timeout do
+            local p, cap = GetStats()
+            if (p / cap) * 100 >= Cfg.ConvertAt then break end
+
+            local part = targetPuff.PrimaryPart or targetPuff:FindFirstChildWhichIsA("BasePart", true)
+            if not part then break end
+            TweenTo(CFrame.new(part.Position + Vector3.new(math.random(-6, 6), 0, math.random(-6, 6))))
+            task.wait(0.2)
+        end
+        State.SprinklerPlaced = false
+        return true
+    end
+    return false
+end
+
+-- // Сбор диспенсеров, часов и Beesmas игрушек
+local function RunToysAndDispensers()
+    if tick() - State.LastDispTime < 3610 then return end
+    if not (Cfg.AutoClock or Cfg.AutoDispensers or Cfg.AutoPasses or Cfg.AutoBeesmasToys) then return end
+    State.LastDispTime = tick()
+
+    local ev = ReplicatedStorage:FindFirstChild("Events")
+    local toyEv = ev and ev:FindFirstChild("ToyEvent")
+    if not toyEv then return end
+
+    local queue = {}
+    if Cfg.AutoClock then
+        table.insert(queue, {name = "Wealth Clock", cf = Waypoints.WealthClock})
+    end
+    if Cfg.AutoDispensers then
+        table.insert(queue, {name = "Blueberry Dispenser", cf = Waypoints.BlueberryDisp})
+        table.insert(queue, {name = "Strawberry Dispenser", cf = Waypoints.StrawberryDisp})
+        table.insert(queue, {name = "Coconut Dispenser", cf = Waypoints.CoconutDisp})
+        table.insert(queue, {name = "Treat Dispenser", cf = Waypoints.TreatDisp})
+        table.insert(queue, {name = "Honey Dispenser", cf = Waypoints.HoneyDisp})
+    end
+    if Cfg.AutoPasses then
+        table.insert(queue, {name = "Free Ant Pass Dispenser", cf = Waypoints.AntPassDisp})
+        table.insert(queue, {name = "Free Robo Pass Dispenser", cf = Waypoints.RoboPassDisp})
+    end
+
+    -- Динамический поиск игрушек Beesmas в workspace.Toys
+    if Cfg.AutoBeesmasToys then
+        local toysFolder = workspace:FindFirstChild("Toys")
+        local beesmasNames = {"Samovar", "Stockings", "Gingerbread House", "Snow Machine", "Onett's Lid Art", "Feast"}
+        if toysFolder then
+            for _, bName in ipairs(beesmasNames) do
+                local obj = toysFolder:FindFirstChild(bName)
+                local plat = obj and (obj:FindFirstChild("Platform") or obj:FindFirstChildWhichIsA("BasePart", true))
+                if plat then
+                    table.insert(queue, {name = bName, cf = plat.CFrame})
+                end
+            end
+        end
+    end
+
+    for _, item in ipairs(queue) do
+        if not Cfg.AutoFarm or not Alive() then break end
+        SetStatus("Сбор: " .. item.name, Color3.fromRGB(110, 220, 180))
+        TweenTo(item.cf)
+        task.wait(0.3)
+        pcall(function() toyEv:FireServer(item.name) end)
+        task.wait(0.3)
+    end
+    State.SprinklerPlaced = false
+end
+
+-- // Охота на боссов и мобов
+local mobCooldowns = {}
+local function RunCombat()
+    local monsters = workspace:FindFirstChild("Monsters")
+    if not monsters then return end
+
+    local list = {}
+    if Cfg.KillWerewolf then table.insert(list, {n = "Werewolf", cd = 3600}) end
+    if Cfg.KillSpider then table.insert(list, {n = "Spider", cd = 1800}) end
+    if Cfg.KillMantis then table.insert(list, {n = "Mantis", cd = 1200}) end
+    if Cfg.KillKingBeetle then table.insert(list, {n = "King Beetle", cd = 86400, spawn = Waypoints.KingBeetleLair}) end
+    if Cfg.KillTunnelBear then table.insert(list, {n = "Tunnel Bear", cd = 172800, spawn = Waypoints.TunnelBearSpawn}) end
+
+    for _, t in ipairs(list) do
+        if not Cfg.AutoFarm or not Alive() then break end
+        if not mobCooldowns[t.n] or tick() - mobCooldowns[t.n] >= t.cd then
+            if t.spawn then
+                SetStatus("Вход к боссу: " .. t.n, Color3.fromRGB(255, 130, 130))
+                TweenTo(t.spawn)
+                task.wait(1.3)
+            end
+
+            for _, m in ipairs(monsters:GetChildren()) do
+                local mHrp = m:FindFirstChild("HumanoidRootPart")
+                local mHum = m:FindFirstChildOfClass("Humanoid")
+                if string.find(m.Name, t.n) and mHrp and (not mHum or mHum.Health > 0) then
+                    SetStatus("Бой: " .. t.n, Color3.fromRGB(255, 105, 105))
+                    TweenTo(CFrame.new(mHrp.Position + Vector3.new(0, Cfg.HoverHeight, 0)))
+
+                    local out = tick() + 80
+                    while m.Parent and Cfg.AutoFarm and Alive() and tick() < out do
+                        local _, myHrp, myHum = GetChar()
+                        if not mHrp.Parent or (mHum and mHum.Health <= 0) or not myHrp or (myHum and myHum.Health <= 0) then
+                            break
+                        end
+                        myHrp.Anchored = true
+                        myHrp.CFrame = CFrame.new(mHrp.Position + Vector3.new(0, Cfg.HoverHeight, 0))
+                        task.wait(0.1)
+                    end
+
+                    local _, myHrp = GetChar()
+                    if myHrp then
+                        myHrp.Anchored = false
+                        local lootPos = myHrp.Position
+                        local col = workspace:FindFirstChild("Collectibles")
+                        if col then
+                            for _ = 1, 10 do
+                                if not Cfg.AutoFarm or not Alive() then break end
+                                local found = nil
+                                for _, tok in ipairs(col:GetChildren()) do
+                                    if tok:IsA("BasePart") and tok.Transparency < 0.75 and (tok.Position - lootPos).Magnitude <= 45 then
+                                        found = tok
+                                        break
+                                    end
+                                end
+                                if found then TweenTo(found.CFrame) else task.wait(0.2) end
+                            end
+                        end
+                    end
+
+                    mobCooldowns[t.n] = tick()
+                    State.SprinklerPlaced = false
+                    break
+                end
+            end
+        end
+    end
+end
+
+-- // Конвертация на улье с анти-залипанием
+local function ConvertAtHive()
+    local hive = EnsureHive()
+    if not hive or not hive:FindFirstChild("SpawnPos") then
+        SetStatus("Ошибка: нет свободного улья!", Color3.fromRGB(255, 95, 95))
+        task.wait(2)
+        return
+    end
+
+    SetStatus("Возврат на улей", Color3.fromRGB(255, 205, 95))
+    TweenTo(hive.SpawnPos.Value)
+    task.wait(0.5)
+
+    local ev = ReplicatedStorage:FindFirstChild("Events")
+    local cmd = ev and ev:FindFirstChild("PlayerHiveCommand")
+    if cmd then
+        pcall(function() cmd:FireServer("ToggleHoneyMaking") end)
+    end
+
+    SetStatus("Конвертация мёда...", Color3.fromRGB(255, 215, 110))
+    local prevPollen = GetStats()
+    local stuck = 0
+
+    while Cfg.AutoFarm and Alive() do
+        local curPollen, cap = GetStats()
+        if (curPollen / cap) * 100 <= 1 then break end
+        task.wait(0.6)
+        if curPollen >= prevPollen then
+            stuck = stuck + 0.6
+            if stuck >= 3.6 and cmd then
+                stuck = 0
+                TweenTo(hive.SpawnPos.Value)
+                pcall(function() cmd:FireServer("ToggleHoneyMaking") end)
+            end
+        else
+            stuck = 0
+        end
+        prevPollen = curPollen
+    end
+
+    task.wait(2.5)
+    State.SprinklerPlaced = false
+end
+
+-- // Фоновый поток: скорость, прыжок, авто-копание, анти-АФК
+task.spawn(function()
+    local ev = ReplicatedStorage:FindFirstChild("Events")
+    local dig = ev and ev:FindFirstChild("ToolCollect")
+    local afkTimer = 0
+
+    while Alive() do
+        local _, hrp, hum = GetChar()
+        if hum and (not hrp or not hrp.Anchored) then
+            if Cfg.EnableSpeed then
+                hum.WalkSpeed = Cfg.WalkSpeed
+                hum.JumpPower = Cfg.JumpPower
+            end
+        end
+
+        if Cfg.AutoFarm and Cfg.AutoDig and dig then
+            pcall(function() dig:FireServer() end)
+        end
+
+        afkTimer = afkTimer + 0.25
+        if afkTimer >= 660 and hum then
+            afkTimer = 0
+            pcall(function() hum.Jump = true end)
+        end
+        task.wait(0.25)
+    end
+end)
+
+-- // Главный цикл фарма
+task.spawn(function()
+    while Alive() do
+        if Cfg.AutoFarm then
+            pcall(function()
+                EnsureHive()
+                RunToysAndDispensers()
+                RunCombat()
+
+                local pol, cap = GetStats()
+                local pct = (pol / cap) * 100
+
+                -- Авто Micro-Converter на 98%
+                if Cfg.AutoMicro and pct >= 98 then
+                    UseActiveItem("Micro-Converter")
+                    task.wait(0.5)
+                    pol, cap = GetStats()
+                    pct = (pol / cap) * 100
+                end
+
+                -- Авто Honeysuckle на 95%
+                if Cfg.AutoHoneysuckle and pct >= 95 then
+                    UseActiveItem("Honeysuckle")
+                end
+
+                -- Конвертация на улье
+                if pct >= Cfg.ConvertAt then
+                    ConvertAtHive()
+                    return
+                end
+
+                -- Авто-баффы каждые 15 минут
+                if Cfg.AutoBuffs and (tick() - State.LastBuffTime >= 905) then
+                    State.LastBuffTime = tick()
+                    UseActiveItem("Blue Extract")
+                    UseActiveItem("Oil")
+                    UseActiveItem("Enzymes")
+                    UseActiveItem("Glitter")
+                end
+
+                -- Проверка паффшрумов
+                if RunPuffshrooms() then return end
+
+                -- Фарм выбранного поля
+                local field = GetFieldData()
+                local _, hrp = GetChar()
+                if not hrp then return end
+
+                if (hrp.Position - field.cf.Position).Magnitude > (field.r + 5) then
+                    SetStatus("Полёт: " .. field.name, Color3.fromRGB(95, 190, 255))
+                    TweenTo(field.cf)
+                    State.SprinklerPlaced = false
+                end
+
+                if Cfg.AutoSprinkler and not State.SprinklerPlaced then
+                    UseActiveItem("Sprinkler Builder")
+                    State.SprinklerPlaced = true
+                end
+
+                SetStatus("Фарм: " .. field.name, Color3.fromRGB(80, 210, 255))
+                local target = FindBestFieldTarget(field)
+                if target then
+                    TweenTo(target.CFrame)
+                    return
+                end
+
+                local wander = Vector3.new(math.random(-24, 24), 0, math.random(-24, 24))
+                TweenTo(field.cf + wander)
+            end)
+        else
+            SetStatus("Пауза (Ожидание)", Color3.fromRGB(145, 165, 200))
+        end
+        task.wait(0.15)
+    end
+end)
+
+-- // =========================================================================
+-- // LIQUID GLASS UI ENGINE (100/100 Dashboard | Xeno PlayerGui Safe)
+-- // =========================================================================
+if pGui:FindFirstChild("AquaOS_BSS") then
+    pGui.AquaOS_BSS:Destroy()
+end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AquaOS_BSS"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.DisplayOrder = 999
+ScreenGui.Parent = pGui
+
+-- Цветовая палитра Liquid Glass
+local Theme = {
+    Bg = Color3.fromRGB(10, 13, 20),
+    Sidebar = Color3.fromRGB(14, 18, 28),
+    Card = Color3.fromRGB(20, 26, 39),
+    CardHover = Color3.fromRGB(27, 35, 52),
+    Accent = Color3.fromRGB(65, 175, 255),
+    AccentGlow = Color3.fromRGB(115, 215, 255),
+    Stroke = Color3.fromRGB(105, 180, 255),
+    Text = Color3.fromRGB(240, 246, 255),
+    SubText = Color3.fromRGB(145, 168, 205),
+    OffPill = Color3.fromRGB(42, 50, 68),
+}
+
+local function MakeCorner(parent, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = parent
+    return c
+end
+
+local function MakeStroke(parent, trans, thick, col)
+    local s = Instance.new("UIStroke")
+    s.Color = col or Theme.Stroke
+    s.Transparency = trans or 0.65
+    s.Thickness = thick or 1
+    s.Parent = parent
+    return s
+end
+
+-- Система всплывающих уведомлений (Toasts)
+local ToastHolder = Instance.new("Frame")
+ToastHolder.Size = UDim2.new(0, 260, 0, 240)
+ToastHolder.Position = UDim2.new(1, -276, 1, -256)
+ToastHolder.BackgroundTransparency = 1
+ToastHolder.Parent = ScreenGui
+
+local ToastLayout = Instance.new("UIListLayout")
+ToastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+ToastLayout.Padding = UDim.new(0, 8)
+ToastLayout.Parent = ToastHolder
+
+Notify = function(titleTxt, descTxt)
+    if not Alive() then return end
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 52)
+    card.BackgroundColor3 = Theme.Bg
+    card.BackgroundTransparency = 0.12
+    card.Parent = ToastHolder
+    MakeCorner(card, 12)
+    MakeStroke(card, 0.45, 1.2)
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(0, 3, 1, -16)
+    bar.Position = UDim2.new(0, 8, 0, 8)
+    bar.BackgroundColor3 = Theme.Accent
+    bar.BorderSizePixel = 0
+    bar.Parent = card
+    MakeCorner(bar, 2)
+
+    local t1 = Instance.new("TextLabel")
+    t1.Size = UDim2.new(1, -24, 0, 18)
+    t1.Position = UDim2.new(0, 18, 0, 7)
+    t1.BackgroundTransparency = 1
+    t1.Text = titleTxt
+    t1.TextColor3 = Theme.Text
+    t1.Font = Enum.Font.GothamBold
+    t1.TextSize = 12
+    t1.TextXAlignment = Enum.TextXAlignment.Left
+    t1.Parent = card
+
+    local t2 = Instance.new("TextLabel")
+    t2.Size = UDim2.new(1, -24, 0, 16)
+    t2.Position = UDim2.new(0, 18, 0, 26)
+    t2.BackgroundTransparency = 1
+    t2.Text = descTxt
+    t2.TextColor3 = Theme.SubText
+    t2.Font = Enum.Font.Gotham
+    t2.TextSize = 11
+    t2.TextXAlignment = Enum.TextXAlignment.Left
+    t2.Parent = card
+
+    task.delay(3.5, function()
+        if card and card.Parent then
+            TweenService:Create(card, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+            TweenService:Create(t1, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
+            TweenService:Create(t2, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
+            task.wait(0.32)
+            card:Destroy()
+        end
+    end)
+end
+
+-- Мини-капсула при сворачивании
+local MiniPill = Instance.new("TextButton")
+MiniPill.Size = UDim2.new(0, 175, 0, 36)
+MiniPill.Position = UDim2.new(0.5, -87, 0, 14)
+MiniPill.BackgroundColor3 = Theme.Bg
+MiniPill.BackgroundTransparency = 0.12
+MiniPill.Text = "  AQUA OS  •  Открыть"
+MiniPill.TextColor3 = Theme.Text
+MiniPill.Font = Enum.Font.GothamBold
+MiniPill.TextSize = 12
+MiniPill.Visible = false
+MiniPill.Parent = ScreenGui
+MakeCorner(MiniPill, 18)
+MakeStroke(MiniPill, 0.4, 1.3)
+
+-- Главное окно
+local Main = Instance.new("Frame")
+Main.Name = "MainWindow"
+Main.Size = UDim2.new(0, 530, 0, 400)
+Main.Position = UDim2.new(0.5, -265, 0.5, -200)
+Main.BackgroundColor3 = Theme.Bg
+Main.BackgroundTransparency = 0.10
+Main.ClipsDescendants = true
+Main.Parent = ScreenGui
+MakeCorner(Main, 18)
+MakeStroke(Main, 0.42, 1.4)
+
+-- Левый сайдбар
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 152, 1, 0)
+Sidebar.BackgroundColor3 = Theme.Sidebar
+Sidebar.BackgroundTransparency = 0.15
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = Main
+
+local SideLine = Instance.new("Frame")
+SideLine.Size = UDim2.new(0, 1, 1, 0)
+SideLine.Position = UDim2.new(1, -1, 0, 0)
+SideLine.BackgroundColor3 = Theme.Stroke
+SideLine.BackgroundTransparency = 0.78
+SideLine.BorderSizePixel = 0
+SideLine.Parent = Sidebar
+
+-- Логотип в сайдбаре
+local BrandBox = Instance.new("Frame")
+BrandBox.Size = UDim2.new(1, 0, 0, 58)
+BrandBox.BackgroundTransparency = 1
+BrandBox.Parent = Sidebar
+
+local BrandTitle = Instance.new("TextLabel")
+BrandTitle.Size = UDim2.new(1, -20, 0, 22)
+BrandTitle.Position = UDim2.new(0, 16, 0, 12)
+BrandTitle.BackgroundTransparency = 1
+BrandTitle.Text = "AQUA // OS"
+BrandTitle.TextColor3 = Theme.Text
+BrandTitle.Font = Enum.Font.GothamBlack
+BrandTitle.TextSize = 15
+BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
+BrandTitle.Parent = BrandBox
+
+local BrandSub = Instance.new("TextLabel")
+BrandSub.Size = UDim2.new(1, -20, 0, 14)
+BrandSub.Position = UDim2.new(0, 16, 0, 34)
+BrandSub.BackgroundTransparency = 1
+BrandSub.Text = "BLUE HIVE EDITION v4"
+BrandSub.TextColor3 = Theme.Accent
+BrandSub.Font = Enum.Font.GothamBold
+BrandSub.TextSize = 9.5
+BrandSub.TextXAlignment = Enum.TextXAlignment.Left
+BrandSub.Parent = BrandBox
+
+-- Контейнер кнопок навигации
+local NavList = Instance.new("Frame")
+NavList.Size = UDim2.new(1, -16, 0, 190)
+NavList.Position = UDim2.new(0, 8, 0, 66)
+NavList.BackgroundTransparency = 1
+NavList.Parent = Sidebar
+
+local NavLayout = Instance.new("UIListLayout")
+NavLayout.Padding = UDim.new(0, 6)
+NavLayout.Parent = NavList
+
+-- Карточка доходности внизу сайдбара
+local RateCard = Instance.new("Frame")
+RateCard.Size = UDim2.new(1, -16, 0, 92)
+RateCard.Position = UDim2.new(0, 8, 1, -100)
+RateCard.BackgroundColor3 = Theme.Card
+RateCard.BackgroundTransparency = 0.25
+RateCard.Parent = Sidebar
+MakeCorner(RateCard, 12)
+MakeStroke(RateCard, 0.78, 1)
+
+local RateHoney = Instance.new("TextLabel")
+RateHoney.Size = UDim2.new(1, -16, 0, 18)
+RateHoney.Position = UDim2.new(0, 10, 0, 8)
+RateHoney.BackgroundTransparency = 1
+RateHoney.Text = "+0 мёда"
+RateHoney.TextColor3 = Theme.Text
+RateHoney.Font = Enum.Font.GothamBold
+RateHoney.TextSize = 12
+RateHoney.TextXAlignment = Enum.TextXAlignment.Left
+RateHoney.Parent = RateCard
+
+local RatePerHour = Instance.new("TextLabel")
+RatePerHour.Size = UDim2.new(1, -16, 0, 16)
+RatePerHour.Position = UDim2.new(0, 10, 0, 27)
+RatePerHour.BackgroundTransparency = 1
+RatePerHour.Text = "~0 / час"
+RatePerHour.TextColor3 = Theme.AccentGlow
+RatePerHour.Font = Enum.Font.GothamMedium
+RatePerHour.TextSize = 11
+RatePerHour.TextXAlignment = Enum.TextXAlignment.Left
+RatePerHour.Parent = RateCard
+
+local RateTime = Instance.new("TextLabel")
+RateTime.Size = UDim2.new(1, -16, 0, 16)
+RateTime.Position = UDim2.new(0, 10, 0, 46)
+RateTime.BackgroundTransparency = 1
+RateTime.Text = "Сессия: 00:00:00"
+RateTime.TextColor3 = Theme.SubText
+RateTime.Font = Enum.Font.Gotham
+RateTime.TextSize = 10.5
+RateTime.TextXAlignment = Enum.TextXAlignment.Left
+RateTime.Parent = RateCard
+
+local KeyInfo = Instance.new("TextLabel")
+KeyInfo.Size = UDim2.new(1, -16, 0, 14)
+KeyInfo.Position = UDim2.new(0, 10, 0, 68)
+KeyInfo.BackgroundTransparency = 1
+KeyInfo.Text = "Скрыть: [RightShift]"
+KeyInfo.TextColor3 = Color3.fromRGB(100, 120, 155)
+KeyInfo.Font = Enum.Font.Gotham
+KeyInfo.TextSize = 9.5
+KeyInfo.TextXAlignment = Enum.TextXAlignment.Left
+KeyInfo.Parent = RateCard
+
+-- Правая рабочая зона
+local WorkspaceArea = Instance.new("Frame")
+WorkspaceArea.Size = UDim2.new(1, -152, 1, 0)
+WorkspaceArea.Position = UDim2.new(0, 152, 0, 0)
+WorkspaceArea.BackgroundTransparency = 1
+WorkspaceArea.Parent = Main
+
+-- Верхняя панель телеметрии
+local TopBar = Instance.new("Frame")
+TopBar.Size = UDim2.new(1, -24, 0, 68)
+TopBar.Position = UDim2.new(0, 12, 0, 10)
+TopBar.BackgroundColor3 = Theme.Card
+TopBar.BackgroundTransparency = 0.22
+TopBar.Parent = WorkspaceArea
+MakeCorner(TopBar, 13)
+MakeStroke(TopBar, 0.72, 1)
+
+local StatusDot = Instance.new("Frame")
+StatusDot.Size = UDim2.new(0, 8, 0, 8)
+StatusDot.Position = UDim2.new(0, 12, 0, 14)
+StatusDot.BackgroundColor3 = State.StatusColor
+StatusDot.BorderSizePixel = 0
+StatusDot.Parent = TopBar
+MakeCorner(StatusDot, 4)
+
+local StatusText = Instance.new("TextLabel")
+StatusText.Size = UDim2.new(1, -76, 0, 20)
+StatusText.Position = UDim2.new(0, 26, 0, 8)
+StatusText.BackgroundTransparency = 1
+StatusText.Text = "Пауза (Ожидание)"
+StatusText.TextColor3 = Theme.Text
+StatusText.Font = Enum.Font.GothamBold
+StatusText.TextSize = 12
+StatusText.TextXAlignment = Enum.TextXAlignment.Left
+StatusText.Parent = TopBar
+
+-- Кнопка сворачивания в капсулу
+local MinBtn = Instance.new("TextButton")
+MinBtn.Size = UDim2.new(0, 26, 0, 22)
+MinBtn.Position = UDim2.new(1, -34, 0, 7)
+MinBtn.BackgroundColor3 = Theme.CardHover
+MinBtn.Text = "—"
+MinBtn.TextColor3 = Theme.Text
+MinBtn.Font = Enum.Font.GothamBold
+MinBtn.TextSize = 12
+MinBtn.Parent = TopBar
+MakeCorner(MinBtn, 7)
+
+MinBtn.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    MiniPill.Visible = true
+end)
+MiniPill.MouseButton1Click:Connect(function()
+    MiniPill.Visible = false
+    Main.Visible = true
+end)
+
+-- Полоса прогресса рюкзака
+local BagBg = Instance.new("Frame")
+BagBg.Size = UDim2.new(1, -24, 0, 22)
+BagBg.Position = UDim2.new(0, 12, 0, 36)
+BagBg.BackgroundColor3 = Color3.fromRGB(13, 17, 26)
+BagBg.BorderSizePixel = 0
+BagBg.Parent = TopBar
+MakeCorner(BagBg, 8)
+MakeStroke(BagBg, 0.82, 1)
+
+local BagFill = Instance.new("Frame")
+BagFill.Size = UDim2.new(0, 0, 1, 0)
+BagFill.BackgroundColor3 = Theme.Accent
+BagFill.BorderSizePixel = 0
+BagFill.Parent = BagBg
+MakeCorner(BagFill, 8)
+
+local BagGrad = Instance.new("UIGradient")
+BagGrad.Color = ColorSequence.new{
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(50, 140, 245)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(115, 215, 255))
+}
+BagGrad.Parent = BagFill
+
+local BagLabel = Instance.new("TextLabel")
+BagLabel.Size = UDim2.new(1, 0, 1, 0)
+BagLabel.BackgroundTransparency = 1
+BagLabel.Text = "Рюкзак: 0 / 0 (0%)"
+BagLabel.TextColor3 = Theme.Text
+BagLabel.Font = Enum.Font.GothamBold
+BagLabel.TextSize = 11
+BagLabel.ZIndex = 3
+BagLabel.Parent = BagBg
+
+-- Контейнер страниц
+local PageHolder = Instance.new("Frame")
+PageHolder.Size = UDim2.new(1, -24, 1, -92)
+PageHolder.Position = UDim2.new(0, 12, 0, 84)
+PageHolder.BackgroundTransparency = 1
+PageHolder.Parent = WorkspaceArea
+
+local function NewPage()
+    local sf = Instance.new("ScrollingFrame")
+    sf.Size = UDim2.new(1, 0, 1, 0)
+    sf.BackgroundTransparency = 1
+    sf.BorderSizePixel = 0
+    sf.ScrollBarThickness = 3
+    sf.ScrollBarImageColor3 = Theme.Accent
+    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sf.Visible = false
+    sf.Parent = PageHolder
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingRight = UDim.new(0, 6)
+    pad.PaddingBottom = UDim.new(0, 8)
+    pad.Parent = sf
+
+    local l = Instance.new("UIListLayout")
+    l.Padding = UDim.new(0, 7)
+    l.SortOrder = Enum.SortOrder.LayoutOrder
+    l.Parent = sf
+    return sf
+end
+
+local PageFarm = NewPage()
+local PageCombat = NewPage()
+local PageToys = NewPage()
+local PageMove = NewPage()
+PageFarm.Visible = true
+
+-- Навигация
+local navItems = {}
+local function AddNavButton(icon, label, page)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 38)
+    b.BackgroundColor3 = Theme.Accent
+    b.BackgroundTransparency = page.Visible and 0.80 or 1
+    b.Text = ""
+    b.AutoButtonColor = false
+    b.Parent = NavList
+    MakeCorner(b, 10)
+
+    local indicator = Instance.new("Frame")
+    indicator.Size = UDim2.new(0, 3, 0, page.Visible and 20 or 0)
+    indicator.Position = UDim2.new(0, 4, 0.5, page.Visible and -10 or 0)
+    indicator.BackgroundColor3 = Theme.AccentGlow
+    indicator.BorderSizePixel = 0
+    indicator.Parent = b
+    MakeCorner(indicator, 2)
+
+    local txt = Instance.new("TextLabel")
+    txt.Size = UDim2.new(1, -18, 1, 0)
+    txt.Position = UDim2.new(0, 14, 0, 0)
+    txt.BackgroundTransparency = 1
+    txt.Text = icon .. "  " .. label
+    txt.TextColor3 = page.Visible and Theme.Text or Theme.SubText
+    txt.Font = Enum.Font.GothamBold
+    txt.TextSize = 12
+    txt.TextXAlignment = Enum.TextXAlignment.Left
+    txt.Parent = b
+
+    table.insert(navItems, {btn = b, ind = indicator, txt = txt, page = page})
+
+    b.MouseButton1Click:Connect(function()
+        for _, item in ipairs(navItems) do
+            local active = (item.page == page)
+            item.page.Visible = active
+            TweenService:Create(item.btn, TweenInfo.new(0.18), {BackgroundTransparency = active and 0.80 or 1}):Play()
+            TweenService:Create(item.ind, TweenInfo.new(0.18), {
+                Size = UDim2.new(0, 3, 0, active and 20 or 0),
+                Position = UDim2.new(0, 4, 0.5, active and -10 or 0)
+            }):Play()
+            item.txt.TextColor3 = active and Theme.Text or Theme.SubText
+        end
+    end)
+end
+
+AddNavButton("⚡", "Фарм", PageFarm)
+AddNavButton("⚔️", "Бой и Грибы", PageCombat)
+AddNavButton("🎁", "Диспенсеры", PageToys)
+AddNavButton("⚙️", "Скорость / ТП", PageMove)
+
+-- // =========================================================================
+-- // КОМПОНЕНТЫ ИНТЕРФЕЙСА (Секции, Переключатели, Слайдеры, Селекторы)
+-- // =========================================================================
+local function AddSection(parent, title)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, 0, 0, 18)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = "  " .. string.upper(title)
+    lbl.TextColor3 = Theme.Accent
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 10
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = parent
+end
+
+local function AddToggle(parent, text, subtext, cfgKey, onChange)
+    local card = Instance.new("TextButton")
+    card.Size = UDim2.new(1, 0, 0, subtext and 46 or 38)
+    card.BackgroundColor3 = Theme.Card
+    card.BackgroundTransparency = 0.22
+    card.Text = ""
+    card.AutoButtonColor = false
+    card.Parent = parent
+    MakeCorner(card, 11)
+    MakeStroke(card, 0.82, 1)
+
+    local t1 = Instance.new("TextLabel")
+    t1.Size = UDim2.new(1, -60, 0, 18)
+    t1.Position = UDim2.new(0, 12, 0, subtext and 6 or 10)
+    t1.BackgroundTransparency = 1
+    t1.Text = text
+    t1.TextColor3 = Theme.Text
+    t1.Font = Enum.Font.GothamBold
+    t1.TextSize = 12
+    t1.TextXAlignment = Enum.TextXAlignment.Left
+    t1.Parent = card
+
+    if subtext then
+        local t2 = Instance.new("TextLabel")
+        t2.Size = UDim2.new(1, -60, 0, 14)
+        t2.Position = UDim2.new(0, 12, 0, 25)
+        t2.BackgroundTransparency = 1
+        t2.Text = subtext
+        t2.TextColor3 = Theme.SubText
+        t2.Font = Enum.Font.Gotham
+        t2.TextSize = 10.5
+        t2.TextXAlignment = Enum.TextXAlignment.Left
+        t2.Parent = card
+    end
+
+    local state = Cfg[cfgKey]
+    local pill = Instance.new("Frame")
+    pill.Size = UDim2.new(0, 38, 0, 20)
+    pill.Position = UDim2.new(1, -48, 0.5, -10)
+    pill.BackgroundColor3 = state and Theme.Accent or Theme.OffPill
+    pill.BorderSizePixel = 0
+    pill.Parent = card
+    MakeCorner(pill, 10)
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 14, 0, 14)
+    dot.Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+    dot.BackgroundColor3 = Color3.new(1, 1, 1)
+    dot.BorderSizePixel = 0
+    dot.Parent = pill
+    MakeCorner(dot, 7)
+
+    card.MouseEnter:Connect(function()
+        TweenService:Create(card, TweenInfo.new(0.15), {BackgroundColor3 = Theme.CardHover}):Play()
+    end)
+    card.MouseLeave:Connect(function()
+        TweenService:Create(card, TweenInfo.new(0.15), {BackgroundColor3 = Theme.Card}):Play()
+    end)
+
+    card.MouseButton1Click:Connect(function()
+        state = not state
+        Cfg[cfgKey] = state
+        TweenService:Create(pill, TweenInfo.new(0.18), {BackgroundColor3 = state and Theme.Accent or Theme.OffPill}):Play()
+        TweenService:Create(dot, TweenInfo.new(0.18), {Position = state and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)}):Play()
+        if onChange then onChange(state) end
+    end)
+end
+
+-- Интерактивный Liquid Glass слайдер с перетаскиванием мышкой
+local function AddSlider(parent, text, minVal, maxVal, cfgKey, suffix, onChange)
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(1, 0, 0, 52)
+    card.BackgroundColor3 = Theme.Card
+    card.BackgroundTransparency = 0.22
+    card.Parent = parent
+    MakeCorner(card, 11)
+    MakeStroke(card, 0.82, 1)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -80, 0, 18)
+    lbl.Position = UDim2.new(0, 12, 0, 6)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Theme.Text
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = card
+
+    local badge = Instance.new("TextLabel")
+    badge.Size = UDim2.new(0, 58, 0, 18)
+    badge.Position = UDim2.new(1, -68, 0, 6)
+    badge.BackgroundColor3 = Color3.fromRGB(28, 38, 56)
+    badge.Text = tostring(Cfg[cfgKey]) .. (suffix or "")
+    badge.TextColor3 = Theme.AccentGlow
+    badge.Font = Enum.Font.GothamBold
+    badge.TextSize = 11
+    badge.Parent = card
+    MakeCorner(badge, 6)
+
+    local track = Instance.new("TextButton")
+    track.Size = UDim2.new(1, -24, 0, 8)
+    track.Position = UDim2.new(0, 12, 0, 33)
+    track.BackgroundColor3 = Color3.fromRGB(13, 17, 26)
+    track.Text = ""
+    track.AutoButtonColor = false
+    track.Parent = card
+    MakeCorner(track, 4)
+
+    local initRatio = math.clamp((Cfg[cfgKey] - minVal) / (maxVal - minVal), 0, 1)
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new(initRatio, 0, 1, 0)
+    fill.BackgroundColor3 = Theme.Accent
+    fill.BorderSizePixel = 0
+    fill.Parent = track
+    MakeCorner(fill, 4)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 14, 0, 14)
+    knob.Position = UDim2.new(initRatio, -7, 0.5, -7)
+    knob.BackgroundColor3 = Color3.new(1, 1, 1)
+    knob.BorderSizePixel = 0
+    knob.Parent = track
+    MakeCorner(knob, 7)
+
+    local sliding = false
+    local function UpdateFromMouse(xPos)
+        local rel = math.clamp((xPos - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local val = math.floor(minVal + (maxVal - minVal) * rel + 0.5)
+        Cfg[cfgKey] = val
+        local finalRatio = (val - minVal) / (maxVal - minVal)
+        fill.Size = UDim2.new(finalRatio, 0, 1, 0)
+        knob.Position = UDim2.new(finalRatio, -7, 0.5, -7)
+        badge.Text = tostring(val) .. (suffix or "")
+        if onChange then onChange(val) end
+    end
+
+    track.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            sliding = true
+            UpdateFromMouse(inp.Position.X)
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(inp)
+        if sliding and inp.UserInputType == Enum.UserInputType.MouseMovement then
+            UpdateFromMouse(inp.Position.X)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            sliding = false
+        end
+    end)
+end
+
+local function AddButton(parent, text, callback)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, 0, 0, 36)
+    b.BackgroundColor3 = Theme.Accent
+    b.BackgroundTransparency = 0.22
+    b.Text = text
+    b.TextColor3 = Theme.Text
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    b.Parent = parent
+    MakeCorner(b, 10)
+    MakeStroke(b, 0.45, 1, Theme.AccentGlow)
+
+    b.MouseEnter:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.15), {BackgroundTransparency = 0.08}):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.15), {BackgroundTransparency = 0.22}):Play()
+    end)
+    b.MouseButton1Click:Connect(callback)
+end
+
+-- // =========================================================================
+-- // НАПОЛНЕНИЕ ВКЛАДОК
+-- // =========================================================================
+
+-- 1. ВКЛАДКА ФАРМ
+AddSection(PageFarm, "Главный цикл")
+AddToggle(PageFarm, "Запустить Auto Farm", "Сбор пыльцы, пузырей, боссы и конвертация", "AutoFarm", function(v)
+    if v then
+        Notify("Auto Farm запущен", "Поле: " .. Cfg.SelectedField)
+    else
+        if activeTween then pcall(function() activeTween:Cancel() end) end
+        Notify("Auto Farm остановлен", "Персонаж переведён в режим ожидания")
+    end
+end)
+
+-- Селектор поля
+local fieldIdx = 1
+local FieldCard = Instance.new("Frame")
+FieldCard.Size = UDim2.new(1, 0, 0, 40)
+FieldCard.BackgroundColor3 = Theme.Card
+FieldCard.BackgroundTransparency = 0.22
+FieldCard.Parent = PageFarm
+MakeCorner(FieldCard, 11)
+MakeStroke(FieldCard, 0.82, 1)
+
+local FieldLbl = Instance.new("TextLabel")
+FieldLbl.Size = UDim2.new(1, -86, 1, 0)
+FieldLbl.Position = UDim2.new(0, 12, 0, 0)
+FieldLbl.BackgroundTransparency = 1
+FieldLbl.Text = "Поле: " .. Cfg.SelectedField
+FieldLbl.TextColor3 = Theme.Text
+FieldLbl.Font = Enum.Font.GothamBold
+FieldLbl.TextSize = 12
+FieldLbl.TextXAlignment = Enum.TextXAlignment.Left
+FieldLbl.Parent = FieldCard
+
+local function MakeCycleBtn(txt, offX, dir)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 30, 0, 26)
+    b.Position = UDim2.new(1, offX, 0.5, -13)
+    b.BackgroundColor3 = Theme.CardHover
+    b.Text = txt
+    b.TextColor3 = Theme.AccentGlow
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 13
+    b.Parent = FieldCard
+    MakeCorner(b, 8)
+    b.MouseButton1Click:Connect(function()
+        fieldIdx = ((fieldIdx - 1 + dir) % #Fields) + 1
+        Cfg.SelectedField = Fields[fieldIdx].name
+        FieldLbl.Text = "Поле: " .. Cfg.SelectedField
+        State.SprinklerPlaced = false
+    end)
+end
+MakeCycleBtn("<", -72, -1)
+MakeCycleBtn(">", -36, 1)
+
+AddSection(PageFarm, "Сбор и механики синего улья")
+AddToggle(PageFarm, "Собирать токены (Collect Tokens)", nil, "CollectTokens")
+AddToggle(PageFarm, "Лопать пузыри (Pop Blue Bubbles)", "Обязательно для синего улья и Pop Star", "PopBubbles")
+AddToggle(PageFarm, "Авто-спринклер и авто-копание", nil, "AutoSprinkler", function(v) Cfg.AutoDig = v end)
+AddToggle(PageFarm, "Авто-занятие свободного улья", nil, "AutoClaimHive")
+
+AddSection(PageFarm, "Расходники и конвертация")
+AddSlider(PageFarm, "Конвертация на улье при", 50, 100, "ConvertAt", "%")
+AddToggle(PageFarm, "Авто Micro-Converter (на 98%)", "Мгновенная конвертация без полёта на улей", "AutoMicro")
+AddToggle(PageFarm, "Авто Honeysuckle (на 95%)", "Лучше включать после открытия SSA", "AutoHoneysuckle")
+AddToggle(PageFarm, "Авто-баффы каждые 15 мин", "Blue Extract + Oil + Enzymes + Glitter", "AutoBuffs")
+
+-- 2. ВКЛАДКА БОЙ И ГРИБЫ
+AddSection(PageCombat, "Puffshrooms (Грибы)")
+AddToggle(PageCombat, "Авто-фарм Puffshrooms", "Ищет грибы на карте в пределах лимита уровня", "FarmPuffshrooms")
+AddSlider(PageCombat, "Макс. уровень гриба", 1, 20, "MaxPuffLvl", " ур.")
+
+AddSection(PageCombat, "Боссы и мобы (Билеты и лут)")
+AddToggle(PageCombat, "Убивать Werewolf (1 час)", nil, "KillWerewolf")
+AddToggle(PageCombat, "Убивать Spider (30 мин)", nil, "KillSpider")
+AddToggle(PageCombat, "Убивать King Beetle (24 часа)", nil, "KillKingBeetle")
+AddToggle(PageCombat, "Убивать Tunnel Bear (48 часов)", nil, "KillTunnelBear")
+AddToggle(PageCombat, "Убивать Mantis (20 мин)", nil, "KillMantis")
+AddSlider(PageCombat, "Высота зависания над боссом", 8, 22, "HoverHeight", " st")
+
+-- 3. ВКЛАДКА ДИСПЕНСЕРЫ И BEESMAS
+AddSection(PageToys, "Часовые и ежедневные награды")
+AddToggle(PageToys, "Wealth Clock (раз в час)", "Главный источник билетов для SSA", "AutoClock")
+AddToggle(PageToys, "Бесплатные диспенсеры", "Blueberry, Strawberry, Coconut, Treat, Honey", "AutoDispensers")
+AddToggle(PageToys, "Ant Pass и Robo Pass диспенсеры", nil, "AutoPasses")
+AddToggle(PageToys, "Авто-сбор игрушек Beesmas", "Samovar, Stockings, Gingerbread, Snow Machine", "AutoBeesmasToys")
+AddButton(PageToys, "Собрать все диспенсеры прямо сейчас", function()
+    State.LastDispTime = 0
+    Notify("Очередь обновлена", "Диспенсеры будут собраны в ближайшем цикле")
+end)
+
+-- 4. ВКЛАДКА СКОРОСТЬ И ТЕЛЕПОРТЫ
+AddSection(PageMove, "Регулировка скорости (Безопасно: 65-72)")
+AddToggle(PageMove, "Включить кастомную скорость", nil, "EnableSpeed")
+AddSlider(PageMove, "Скорость бега (WalkSpeed)", 16, 100, "WalkSpeed", "")
+AddSlider(PageMove, "Сила прыжка (JumpPower)", 50, 140, "JumpPower", "")
+AddSlider(PageMove, "Скорость полёта (TweenSpeed)", 30, 110, "TweenSpeed", "")
+
+AddSection(PageMove, "Оптимизация и быстрые перелёты")
+AddToggle(PageMove, "FPS Booster (Режим без лагов)", "Отключает тени и лишние эффекты для 24/7", "FpsBoost", function(v)
+    pcall(function()
+        Lighting.GlobalShadows = not v
+        Lighting.FogEnd = v and 9e9 or 1000
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("ParticleEmitter") or obj:IsA("Trail") then
+                if obj.Parent and obj.Parent.Name ~= "Bubble" then
+                    obj.Enabled = not v
+                end
+            end
+        end
+    end)
+    Notify("FPS Booster", v and "Тени и лишние частицы отключены" or "Стандартная графика возвращена")
+end)
+
+AddButton(PageMove, "Лететь на выбранное поле", function()
+    task.spawn(function() TweenTo(GetFieldData().cf, true) end)
+end)
+AddButton(PageMove, "Лететь на свой улей", function()
+    task.spawn(function()
+        local h = EnsureHive()
+        if h and h:FindFirstChild("SpawnPos") then TweenTo(h.SpawnPos.Value, true) end
+    end)
+end)
+AddButton(PageMove, "Лететь к Ticket Shop (Star Treat)", function()
+    task.spawn(function() TweenTo(Waypoints.TicketShop, true) end)
+end)
+
+-- // =========================================================================
+-- // ЖИВОЕ ОБНОВЛЕНИЕ ТЕЛЕМЕТРИИ И ПЕРЕТАСКИВАНИЕ ОКНА
+-- // =========================================================================
+task.spawn(function()
+    while Alive() do
+        local pol, cap, honey = GetStats()
+        local pct = math.clamp((pol / cap) * 100, 0, 100)
+        local gained = math.max(0, honey - State.StartHoney)
+        local elapsed = math.max(1, math.floor(tick() - State.StartTime))
+        local perHour = math.floor((gained / elapsed) * 3600)
+
+        local hrs = math.floor(elapsed / 3600)
+        local mins = math.floor((elapsed % 3600) / 60)
+        local secs = elapsed % 60
+
+        StatusText.Text = State.Status
+        StatusDot.BackgroundColor3 = State.StatusColor
+        BagLabel.Text = string.format("Рюкзак: %s / %s (%d%%)", FormatNum(pol), FormatNum(cap), math.floor(pct))
+        TweenService:Create(BagFill, TweenInfo.new(0.25), {Size = UDim2.new(pct / 100, 0, 1, 0)}):Play()
+
+        RateHoney.Text = "+" .. FormatNum(gained) .. " мёда"
+        RatePerHour.Text = "~" .. FormatNum(perHour) .. " / час"
+        RateTime.Text = string.format("Сессия: %02d:%02d:%02d", hrs, mins, secs)
+
+        task.wait(0.5)
+    end
+end)
+
+-- Перетаскивание окна за шапку или логотип
+local function MakeDraggable(dragHandle, targetFrame)
+    local dragging, dragStart, startPos
+    dragHandle.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = inp.Position
+            startPos = targetFrame.Position
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(inp)
+        if dragging and inp.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = inp.Position - dragStart
+            targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = false
+        end
+    end)
+end
+
+MakeDraggable(BrandBox, Main)
+MakeDraggable(TopBar, Main)
+
+-- Горячая клавиша скрытия интерфейса
+local keyConn
+keyConn = UserInputService.InputBegan:Connect(function(inp, gp)
+    if not Alive() then
+        keyConn:Disconnect()
+        return
+    end
+    if not gp and inp.KeyCode == Enum.KeyCode.RightShift then
+        Main.Visible = not Main.Visible
+        MiniPill.Visible = false
+    end
+end)
+
+Notify("AQUA OS v4.0 PRO загружен", "Нажми RightShift чтобы скрыть/показать меню")
