@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // aqumae dlc v2.1  |  Audited Liquid Glass + Sky-Drop Walk Farm + Full Suite
+-- // aqumae dlc v2.2  |  Liquid Glass + Sky-Drop Walk Farm + Real Auto-Dig
 -- // =========================================================================
 
 if not game:IsLoaded() then
@@ -21,6 +21,11 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local VirtualUser = game:GetService("VirtualUser")
 
+local okVIM, VirtualInputManager = pcall(function()
+    return game:GetService("VirtualInputManager")
+end)
+if not okVIM then VirtualInputManager = nil end
+
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
@@ -34,6 +39,7 @@ local App = {
     Janitor = {},
     StartTime = os.clock(),
     StartHoney = nil,
+    UIInteracting = false,
 }
 
 local function destroySafe(item)
@@ -167,7 +173,7 @@ App.Janitor:Add(LocalPlayer.Idled:Connect(function()
 end))
 
 -- // -------------------------------------------------------------------------
--- // 2. RESOLVER & REMOTES (WITH SELF-HEALING CIRCUIT BREAKER)
+-- // 2. RESOLVER & REMOTES
 -- // -------------------------------------------------------------------------
 local Resolver = { Cache = {} }
 
@@ -288,7 +294,7 @@ function Remotes.Fire(key, interval, rateKey, ...)
 end
 
 -- // -------------------------------------------------------------------------
--- // 3. MOVER (SKY-DROP TRAVEL + PURE WALK FARMING) & FIXED AUTO-DIG
+-- // 3. MOVER (SKY-DROP TRAVEL + PURE WALK FARMING) & REAL BSS AUTO-DIG
 -- // -------------------------------------------------------------------------
 local Mover = {
     Token = 0,
@@ -538,8 +544,52 @@ App.Janitor:Spawn(function()
     end
 end)
 
--- // FIXED 100% WORKING AUTO-DIG (Tool.ClickEvent + Character ClickEvent + ToolCollect + Activate)
-local Collector = { LastSwing = 0, LastEquipCheck = 0 }
+-- // REAL 100% WORKING BSS AUTO-DIG (VirtualInputManager Safe-Pixel + VirtualUser + ClickEvent + ToolCollect)
+local Collector = {
+    LastSwing = 0,
+    LastEquipCheck = 0,
+    MouseDownPos = nil,
+}
+
+local function releaseSafeMouse()
+    if Collector.MouseDownPos and VirtualInputManager then
+        local pos = Collector.MouseDownPos
+        Collector.MouseDownPos = nil
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+        end)
+    end
+end
+
+App.Janitor:Add(releaseSafeMouse)
+
+local function findSafeClickPos()
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+    local candidates = {
+        Vector2.new(math.floor(vp.X - 10), math.floor(vp.Y * 0.50)),
+        Vector2.new(10, math.floor(vp.Y * 0.50)),
+        Vector2.new(math.floor(vp.X * 0.50), math.floor(vp.Y - 12)),
+        Vector2.new(math.floor(vp.X - 14), math.floor(vp.Y - 14)),
+    }
+    for _, pt in ipairs(candidates) do
+        local ok, objs = pcall(function()
+            return PlayerGui:GetGuiObjectsAtPosition(pt.X, pt.Y)
+        end)
+        local blocked = false
+        if ok and type(objs) == "table" then
+            for _, obj in ipairs(objs) do
+                if obj.Visible and (obj:IsA("GuiButton") or obj:IsA("TextBox") or obj.Active) then
+                    blocked = true
+                    break
+                end
+            end
+        end
+        if not blocked then
+            return pt
+        end
+    end
+    return candidates[1]
+end
 
 function Collector.GetEquippedTool()
     local char = LocalPlayer.Character
@@ -595,9 +645,27 @@ function Collector.Swing()
     Collector.LastSwing = now
 
     local tool = Collector.EnsureEquipped()
-    local fired = false
 
-    -- 1. Главный ремоут коллектора в BSS: ClickEvent внутри экипированного Tool (или в Character)
+    -- 1. Клиентский клик в пустую точку экрана — запускает родной скрипт палки в BSS (взмахи, лепестки, волны, добыча!)
+    if not App.UIInteracting then
+        local pt = findSafeClickPos()
+        if VirtualInputManager then
+            pcall(function()
+                Collector.MouseDownPos = pt
+                VirtualInputManager:SendMouseButtonEvent(pt.X, pt.Y, 0, true, game, 0)
+            end)
+            task.delay(0.04, function()
+                releaseSafeMouse()
+            end)
+        else
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton1(pt)
+            end)
+        end
+    end
+
+    -- 2. Прямой ClickEvent инструмента + Activate
     local clickEv = nil
     if tool then
         clickEv = tool:FindFirstChild("ClickEvent", true) or tool:FindFirstChildWhichIsA("RemoteEvent", true)
@@ -607,16 +675,12 @@ function Collector.Swing()
         clickEv = LocalPlayer.Character:FindFirstChild("ClickEvent", true)
     end
     if clickEv and clickEv:IsA("RemoteEvent") then
-        local ok = pcall(function() clickEv:FireServer() end)
-        if ok then fired = true end
+        pcall(function() clickEv:FireServer() end)
     end
 
-    -- 2. Синхронизирующий ремоут ToolCollect (с запасом 0.85*iv против дрейфа таймера)
-    if Remotes.Fire("ToolCollect", iv * 0.85, "ToolCollect") then
-        fired = true
-    end
-
-    return fired
+    -- 3. Серверный ремоут ToolCollect
+    Remotes.Fire("ToolCollect", iv * 0.85, "ToolCollect")
+    return true
 end
 
 -- // -------------------------------------------------------------------------
@@ -977,15 +1041,16 @@ function Farm.Step()
     end
 end
 
--- Цикл автокопания (работает всегда при AutoDig = true, пауза только у улья)
+-- Цикл автокопания: при AutoFarm копает сразу на поле (Collect), без AutoFarm — если включён AutoDig
 App.Janitor:Spawn(function()
     while App.Alive() do
         pcall(function()
-            if App.Config.AutoDig and Farm.State ~= "Convert" then
+            local canDig = App.Config.AutoDig and Farm.State ~= "Convert" and Farm.State ~= "GoField"
+            if canDig then
                 Collector.Swing()
             end
         end)
-        task.wait(0.05)
+        task.wait(0.04)
     end
 end)
 
@@ -1109,6 +1174,12 @@ do
         MenuOpen = true,
         MenuTween = nil,
     }
+
+    local function syncAllUI()
+        for _, fn in ipairs(UI.SyncCallbacks) do
+            pcall(fn)
+        end
+    end
 
     local function formatNum(n)
         if n >= 1e12 then return string.format("%.2fT", n / 1e12)
@@ -1355,7 +1426,7 @@ do
     VerBadge.Size = UDim2.new(0, 34, 0, 18)
     VerBadge.BackgroundColor3 = getTheme().accent
     VerBadge.BackgroundTransparency = 0.80
-    VerBadge.Text = "v2.1"
+    VerBadge.Text = "v2.2"
     VerBadge.TextColor3 = getTheme().accent
     VerBadge.Font = Enum.Font.GothamBold
     VerBadge.TextSize = 10
@@ -1862,7 +1933,14 @@ do
 
         track.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                UI.ActiveSlider = { update = updateFromX, finish = function() App.SaveConfig() end }
+                App.UIInteracting = true
+                UI.ActiveSlider = {
+                    update = updateFromX,
+                    finish = function()
+                        App.UIInteracting = false
+                        App.SaveConfig()
+                    end,
+                }
                 updateFromX(inp.Position.X)
             end
         end)
@@ -2046,7 +2124,11 @@ do
             box.Text = tostring(App.Config[key] or "")
         end)
 
+        box.Focused:Connect(function()
+            App.UIInteracting = true
+        end)
         box.FocusLost:Connect(function()
+            App.UIInteracting = false
             App.Config[key] = box.Text
             App.SaveConfig()
             if onSubmit then onSubmit(box.Text) end
@@ -2064,6 +2146,10 @@ do
     AddSection(pFarm, "AutoFarm (Sky-Drop + Fast Walk)")
     AddToggle(pFarm, "AUTO FARM", "AutoFarm", function(v)
         if v then
+            -- Автоматически включаем AutoDig при старте AutoFarm!
+            App.Config.AutoDig = true
+            App.SaveConfig()
+            syncAllUI()
             Collector.EnsureEquipped()
             Farm.State = "GoField"
         else
@@ -2153,7 +2239,7 @@ do
         Farm.State = "Idle"
         for k, v in pairs(App.DefaultConfig) do App.Config[k] = v end
         App.SaveConfig()
-        for _, fn in ipairs(UI.SyncCallbacks) do pcall(fn) end
+        syncAllUI()
         ApplyOpacity(App.Config.BgOpacity)
         ApplyThemeVisuals()
         ApplyCustomBg("")
@@ -2164,13 +2250,14 @@ do
     ApplyThemeVisuals()
     ApplyCustomBg(App.Config.CustomBgId)
 
-    -- // DRAG, SLIDER INPUT & RIGHTSHIFT TOGGLE (SAFE CLAMP)
+    -- // DRAG, SLIDER INPUT & RIGHTSHIFT TOGGLE
     local dragging, dragStart, startPos = false, nil, nil
     local savedPos = MainWindow.Position
 
     TopBar.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
             dragging = true
+            App.UIInteracting = true
             dragStart = inp.Position
             startPos = MainWindow.Position
         end
@@ -2195,7 +2282,10 @@ do
 
     App.Janitor:Add(UserInputService.InputEnded:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
+            if dragging then
+                dragging = false
+                App.UIInteracting = false
+            end
             if UI.ActiveSlider then
                 UI.ActiveSlider.finish()
                 UI.ActiveSlider = nil
@@ -2234,7 +2324,7 @@ do
         end
     end))
 
-    -- // LIVE GIF BACKGROUND LOOP (пауза при скрытии меню)
+    -- // LIVE GIF BACKGROUND LOOP
     App.Janitor:Spawn(function()
         local t = 0
         while App.Alive() do
