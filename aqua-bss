@@ -149,12 +149,12 @@ App.DefaultConfig = {
     AutoFarm = false,
     SelectedField = "Pine Tree Forest",
     AutoDig = false,
-    DigInterval = 0.16,
+    DigInterval = 0.08,
     AutoSprinkler = true,
     SprinklerCount = 1,
     FarmUnderClouds = true,   -- Фарм под тучами (+25% пыльцы и реген цветов)
     FarmUnderBalloon = true,  -- Держаться под своим шаром Buoyant Bee
-    Humanizer = true,
+    Humanizer = false,        -- Выкл для 100% максимальной скорости ударов
     BalloonReturn = true,     -- Возврат в улей по таймеру для Balloon Blessing
     BalloonMinutes = 12,
     AutoMaskSwap = false,
@@ -188,6 +188,7 @@ App.DefaultConfig = {
 
     -- Convert & Hive (экономия ресурсов на Tide Popper!)
     ConvertAt = 90,
+    ConvertWaitSec = 3,       -- Сколько секунд ждать у улья перед сдачей мёда
     UseConvertersInField = true,
     AutoMicro = false,        -- Не тратим микро без надобности
     AutoHoneysuckle = true,   -- В инвентаре ON (80 шт)
@@ -397,7 +398,7 @@ end
 -- // -------------------------------------------------------------------------
 local Mover = {
     Token = 0, Tween = nil, Holding = nil, HoldingHum = nil,
-    SavedCollide = {}, NoclipActive = false,
+    SavedCollide = {}, NoclipActive = false, NoclipConn = nil,
 }
 
 function Mover.GetChar()
@@ -407,14 +408,33 @@ function Mover.GetChar()
 end
 
 local function setNoclip(char, enable)
+    if Mover.NoclipConn then
+        pcall(function() Mover.NoclipConn:Disconnect() end)
+        Mover.NoclipConn = nil
+    end
     if enable and char then
         if Mover.NoclipActive then setNoclip(nil, false) end
         Mover.SavedCollide = {}; Mover.NoclipActive = true
         for _, part in ipairs(char:GetDescendants()) do
-            if part:IsA("BasePart") and part.CanCollide then
-                Mover.SavedCollide[part] = true; part.CanCollide = false
+            if part:IsA("BasePart") then
+                if part.CanCollide then Mover.SavedCollide[part] = true end
+                part.CanCollide = false
             end
         end
+        -- Удерживаем noclip и нулевую инерцию на каждом физическом тике (защита от сброса Humanoid и отбрасывания)
+        Mover.NoclipConn = RunService.Stepped:Connect(function()
+            if not App.Alive() or not char.Parent then
+                if Mover.NoclipConn then pcall(function() Mover.NoclipConn:Disconnect() end); Mover.NoclipConn = nil end
+                return
+            end
+            for part in pairs(Mover.SavedCollide) do
+                if part and part.Parent and part.CanCollide then part.CanCollide = false end
+            end
+            if Mover.Holding and Mover.Holding.Parent then
+                Mover.Holding.AssemblyLinearVelocity = Vector3.zero
+                Mover.Holding.AssemblyAngularVelocity = Vector3.zero
+            end
+        end)
     else
         for part in pairs(Mover.SavedCollide) do
             if part and part.Parent then pcall(function() part.CanCollide = true end) end
@@ -431,28 +451,36 @@ end
 function Mover.Release()
     Mover.Token = Mover.Token + 1
     if Mover.Tween then pcall(function() Mover.Tween:Cancel() end); Mover.Tween = nil end
+    setNoclip(nil, false)
     if Mover.Holding and Mover.Holding.Parent then
         pcall(function()
-            Mover.Holding.Anchored = false
             Mover.Holding.AssemblyLinearVelocity = Vector3.zero
             Mover.Holding.AssemblyAngularVelocity = Vector3.zero
+            Mover.Holding.Anchored = false
         end)
     end
     if Mover.HoldingHum and Mover.HoldingHum.Parent then
-        pcall(function() Mover.HoldingHum.PlatformStand = false end)
+        pcall(function()
+            Mover.HoldingHum.PlatformStand = false
+            Mover.HoldingHum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end)
     end
-    setNoclip(nil, false)
     Mover.Holding = nil; Mover.HoldingHum = nil
     Mover.StopWalk()
 end
 
 App.Janitor:Add(function() Mover.Release() end)
 
+local function uprightCF(pos, refCF)
+    local _, yaw, _ = refCF:ToEulerAnglesYXZ()
+    return CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+end
+
 local function tweenSegment(hrp, hum, destPos, myToken, speed, force)
     local dist = (hrp.Position - destPos).Magnitude
-    if dist <= 1.5 then return true end
+    if dist <= 1.2 then return true end
     local duration = math.max(0.05, dist / speed)
-    local destCF = CFrame.new(destPos) * (hrp.CFrame - hrp.CFrame.Position)
+    local destCF = uprightCF(destPos, hrp.CFrame)
 
     local completed = false
     local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = destCF })
@@ -461,7 +489,7 @@ local function tweenSegment(hrp, hum, destPos, myToken, speed, force)
         if st == Enum.PlaybackState.Completed then completed = true end
     end)
 
-    local t0, maxTime = os.clock(), duration + 4
+    local t0, maxTime = os.clock(), duration + 4.5
     tw:Play()
     while App.Alive() and (force or App.Config.AutoFarm) and Mover.Token == myToken do
         if not hrp.Parent or not hum.Parent or hum.Health <= 0 or (os.clock() - t0) >= maxTime then break end
@@ -469,7 +497,7 @@ local function tweenSegment(hrp, hum, destPos, myToken, speed, force)
             if tw.PlaybackState == Enum.PlaybackState.Completed then completed = true end
             break
         end
-        task.wait(0.03)
+        task.wait(0.025)
     end
     pcall(function() conn:Disconnect() end)
     if tw.PlaybackState == Enum.PlaybackState.Playing or tw.PlaybackState == Enum.PlaybackState.Delayed then
@@ -486,29 +514,44 @@ function Mover.SkyDropTo(targetPos, force)
     Mover.Release()
     local myToken = Mover.Token
     local speed = math.clamp(tonumber(App.Config.FlySpeed) or 84, 35, 130)
-    local skyY = math.max(hrp.Position.Y, targetPos.Y) + math.clamp(tonumber(App.Config.SkyHeight) or 46, 25, 80)
+    local skyY = math.max(hrp.Position.Y, targetPos.Y) + math.clamp(tonumber(App.Config.SkyHeight) or 46, 28, 90)
 
-    pcall(function() if hum.Sit then hum.Sit = false end; hum.PlatformStand = true end)
+    pcall(function()
+        if hum.Sit then hum.Sit = false end
+        hum.PlatformStand = true
+        hrp.CFrame = uprightCF(hrp.Position, hrp.CFrame)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end)
+    hrp.Anchored = true
+    Mover.Holding = hrp
+    Mover.HoldingHum = hum
     setNoclip(char, true)
-    hrp.Anchored = true; Mover.Holding = hrp; Mover.HoldingHum = hum
 
+    -- 1. Строго вертикальный подъём на безопасную высоту
     local ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, speed * 1.15, force)
+    -- 2. Горизонтальный перелёт над всеми препятствиями ровно в центр цели
     if ok then ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, skyY, targetPos.Z), myToken, speed, force) end
+    -- 3. Плавный спуск до точки безопасного сброса (+10 стадов над землёй)
     if ok then
-        local dropY = targetPos.Y + 14
-        if skyY > dropY + 4 then
-            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.35, force)
+        local dropY = targetPos.Y + 10
+        if skyY > dropY + 3 then
+            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.30, force)
         end
     end
 
+    -- 4. Чистый сброс без инерции и наклона — персонаж мягко падает на ноги
     if Mover.Token == myToken then Mover.Release() end
     if ok then
-        local landDeadline = os.clock() + 1.5
+        local landDeadline = os.clock() + 1.8
         while App.Alive() and (force or App.Config.AutoFarm) and os.clock() < landDeadline do
             local _, hCheck, humCheck = Mover.GetChar()
             if not hCheck or not humCheck or humCheck.Health <= 0 then return false end
-            if humCheck.FloorMaterial ~= Enum.Material.Air then break end
-            task.wait(0.05)
+            if humCheck.FloorMaterial ~= Enum.Material.Air then
+                pcall(function() humCheck:ChangeState(Enum.HumanoidStateType.Running) end)
+                break
+            end
+            task.wait(0.04)
         end
     end
     return ok
@@ -520,7 +563,7 @@ function Mover.WalkTo(pos, timeout, arriveDist, force)
     if not hrp or not hum or hum.Health <= 0 then return false end
 
     timeout = tonumber(timeout) or 3.0
-    arriveDist = tonumber(arriveDist) or 3.6
+    arriveDist = tonumber(arriveDist) or 4.5
     local t0, lastMoveCall, lastProgress, lastPos = os.clock(), -1e9, os.clock(), hrp.Position
 
     while App.Alive() and (force or App.Config.AutoFarm) do
@@ -530,62 +573,66 @@ function Mover.WalkTo(pos, timeout, arriveDist, force)
         local now = os.clock()
         if (now - t0) >= timeout then return false end
 
-        if (now - lastMoveCall) >= 0.28 then
+        if (now - lastMoveCall) >= 0.20 then
             lastMoveCall = now
             pcall(function() if hum.Sit then hum.Sit = false end; hum:MoveTo(pos) end)
         end
         if (hrp.Position - lastPos).Magnitude >= 1.2 then
             lastPos = hrp.Position; lastProgress = now
-        elseif (now - lastProgress) >= 0.55 then
+        elseif (now - lastProgress) >= 0.50 then
             lastProgress = now; pcall(function() hum.Jump = true end)
         end
-        task.wait(0.04)
+        RunService.Heartbeat:Wait()
     end
-    Mover.StopWalk()
+    if not App.Config.AutoFarm then Mover.StopWalk() end
     return false
 end
 
+-- Покадровая блокировка WalkSpeed на Heartbeat (BSS больше не может сбрасывать скорость даже на 1 кадр!)
 local wasSpeedActive, wasJumpActive, lastHealth = false, false, nil
-App.Janitor:Spawn(function()
-    while App.Alive() do
-        local _, _, hum = Mover.GetChar()
-        if hum and hum.Health > 0 then
-            if App.Config.MobDodge and lastHealth and hum.Health < lastHealth - 1 then
-                pcall(function() hum.Jump = true end)
-            end
-            lastHealth = hum.Health
+App.Janitor:Add(RunService.Heartbeat:Connect(function()
+    if not App.Alive() then return end
+    local _, hrp, hum = Mover.GetChar()
+    if not hum or hum.Health <= 0 then lastHealth = nil; return end
 
-            if App.Config.EnableSpeed or App.Config.AutoFarm then
-                wasSpeedActive = true
-                local ws = math.clamp(tonumber(App.Config.WalkSpeed) or 62, 16, 100)
-                if hum.WalkSpeed ~= ws then pcall(function() hum.WalkSpeed = ws end) end
-            elseif wasSpeedActive then
-                wasSpeedActive = false; pcall(function() hum.WalkSpeed = 16 end)
-            end
-
-            if App.Config.EnableJump then
-                wasJumpActive = true
-                local jp = math.clamp(tonumber(App.Config.JumpPower) or 70, 50, 120)
-                pcall(function()
-                    if hum.UseJumpPower then
-                        if hum.JumpPower ~= jp then hum.JumpPower = jp end
-                    else
-                        local jh = math.clamp((jp - 50) * 0.25 + 7.2, 7.2, 26)
-                        if math.abs(hum.JumpHeight - jh) > 0.2 then hum.JumpHeight = jh end
-                    end
-                end)
-            elseif wasJumpActive then
-                wasJumpActive = false
-                pcall(function() if hum.UseJumpPower then hum.JumpPower = 50 else hum.JumpHeight = 7.2 end end)
-            end
-        else
-            lastHealth = nil
-        end
-        task.wait(0.10)
+    -- Anti-Fling защита: если физика/босс пытается выкинуть за карту, гасим скорость
+    if hrp and not Mover.Holding and hrp.AssemblyLinearVelocity.Magnitude > 175 then
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
     end
-end)
 
-local Collector = { LastSwing = 0, LastEquipCheck = 0, MouseDownPos = nil }
+    if App.Config.MobDodge and lastHealth and hum.Health < lastHealth - 1 then
+        pcall(function() hum.Jump = true end)
+    end
+    lastHealth = hum.Health
+
+    if App.Config.EnableSpeed or App.Config.AutoFarm then
+        wasSpeedActive = true
+        local ws = math.clamp(tonumber(App.Config.WalkSpeed) or 62, 16, 100)
+        if hum.WalkSpeed < ws or (not App.Config.AutoFarm and hum.WalkSpeed ~= ws) then
+            hum.WalkSpeed = ws
+        end
+    elseif wasSpeedActive then
+        wasSpeedActive = false
+        hum.WalkSpeed = 16
+    end
+
+    if App.Config.EnableJump then
+        wasJumpActive = true
+        local jp = math.clamp(tonumber(App.Config.JumpPower) or 70, 50, 120)
+        if hum.UseJumpPower then
+            if hum.JumpPower ~= jp then hum.JumpPower = jp end
+        else
+            local jh = math.clamp((jp - 50) * 0.25 + 7.2, 7.2, 26)
+            if math.abs(hum.JumpHeight - jh) > 0.2 then hum.JumpHeight = jh end
+        end
+    elseif wasJumpActive then
+        wasJumpActive = false
+        if hum.UseJumpPower then hum.JumpPower = 50 else hum.JumpHeight = 7.2 end
+    end
+end))
+
+local Collector = { LastSwing = 0, LastHoldRefresh = 0, LastEquipCheck = 0, MouseDownPos = nil }
 
 local function releaseSafeMouse()
     if Collector.MouseDownPos and VirtualInputManager then
@@ -609,14 +656,14 @@ local function findSafeClickPos()
         local blocked = false
         if ok and type(objs) == "table" then
             for _, obj in ipairs(objs) do
-                if obj.Visible and (obj:IsA("GuiButton") or obj:IsA("TextBox") or obj:IsA("ScrollingFrame") or obj.Active) then
+                if obj.Visible and (obj:IsA("GuiButton") or obj:IsA("TextBox")) then
                     blocked = true; break
                 end
             end
         end
         if not blocked then return pt end
     end
-    return nil
+    return pts[1]
 end
 
 function Collector.EnsureEquipped()
@@ -650,28 +697,34 @@ function Collector.EnsureEquipped()
     return nil
 end
 
+-- ПРОВЕРЕННЫЙ БЫСТРЫЙ AUTO-DIG: быстрый импульс down -> 0.03s -> up каждые 0.08s + ClickEvent + ToolCollect
 function Collector.Swing()
-    if not App.Config.AutoDig then return false end
+    if not App.Config.AutoDig then
+        releaseSafeMouse()
+        return false
+    end
+
     local now = os.clock()
-    local baseIv = math.clamp(tonumber(App.Config.DigInterval) or 0.16, 0.10, 0.60)
-    local jitter = App.Config.Humanizer and (math.random() * 0.03) or 0
+    local baseIv = math.clamp(tonumber(App.Config.DigInterval) or 0.08, 0.05, 0.45)
+    local jitter = App.Config.Humanizer and (math.random() * 0.02) or 0
     if (now - Collector.LastSwing) < (baseIv + jitter) then return false end
     Collector.LastSwing = now
 
     local tool = Collector.EnsureEquipped()
+
     if not App.UIInteracting and not App.IsCursorOverGui() then
         local pt = findSafeClickPos()
-        if pt then
-            if VirtualInputManager then
-                pcall(function()
-                    Collector.MouseDownPos = pt
-                    VirtualInputManager:SendMouseButtonEvent(pt.X, pt.Y, 0, true, game, 0)
-                end)
-                task.delay(0.04, releaseSafeMouse)
-            else
-                pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton1(pt) end)
-            end
+        if VirtualInputManager then
+            pcall(function()
+                Collector.MouseDownPos = pt
+                VirtualInputManager:SendMouseButtonEvent(pt.X, pt.Y, 0, true, game, 0)
+            end)
+            task.delay(0.03, releaseSafeMouse)
+        else
+            pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton1(pt) end)
         end
+    else
+        releaseSafeMouse()
     end
 
     local clickEv = tool and (tool:FindFirstChild("ClickEvent", true) or tool:FindFirstChildWhichIsA("RemoteEvent", true))
@@ -817,22 +870,35 @@ local function FindFieldCloudPos(field)
     return bestPos
 end
 
--- Поиск своего шара Buoyant Bee на поле (FARM UNDER BALLOON)
+-- Умный поиск шаров на поле (FARM UNDER BALLOONS: приоритет на СВОЙ шар Buoyant Bee, затем ближайший)
 local function FindFieldBalloonPos(field)
     if not App.Config.FarmUnderBalloon then return nil end
     local bFolder = Resolver.Get("Balloons")
-    local fb = bFolder and bFolder:FindFirstChild("FieldBalloons")
-    if not fb then return nil end
+    if not bFolder then return nil end
+    local fb = bFolder:FindFirstChild("FieldBalloons") or bFolder
     local _, hrp = Mover.GetChar()
     if not hrp then return nil end
-    local bestPos, bestD = nil, 9e9
+
+    local bestPos, bestScore = nil, 9e9
     for _, b in ipairs(fb:GetChildren()) do
-        local pp = b:IsA("BasePart") and b or b:FindFirstChildWhichIsA("BasePart", true)
+        local pp = (b:IsA("BasePart") and b)
+            or b:FindFirstChild("BalloonBody", true)
+            or b:FindFirstChild("BalloonRoot", true)
+            or (b:IsA("Model") and b.PrimaryPart)
+            or b:FindFirstChildWhichIsA("BasePart", true)
         if pp and pp.Parent then
             local groundPos = Vector3.new(pp.Position.X, field.cf.Position.Y, pp.Position.Z)
             if IsInField(groundPos, field, 1) then
                 local d = (groundPos - hrp.Position).Magnitude
-                if d < bestD then bestD = d; bestPos = groundPos end
+                local isMine = false
+                local owner = b:FindFirstChild("Owner") or b:FindFirstChild("Player")
+                if owner and (owner.Value == LocalPlayer or tostring(owner.Value) == LocalPlayer.Name) then
+                    isMine = true
+                elseif string.find(b.Name, LocalPlayer.Name, 1, true) then
+                    isMine = true
+                end
+                local score = d - (isMine and 60 or 0)
+                if score < bestScore then bestScore = score; bestPos = groundPos end
             end
         end
     end
@@ -1025,6 +1091,7 @@ local function PickLootTarget(field)
     local now = os.clock()
     local maxR = math.clamp(tonumber(App.Config.LootRadius) or 52, 18, 70)
     local cloudPos = FindFieldCloudPos(field)
+    local balPos = FindFieldBalloonPos(field)
     local best, bestScore = nil, 9e9
 
     local function eligible(part)
@@ -1044,6 +1111,9 @@ local function PickLootTarget(field)
                         local bonus = (p:FindFirstChildWhichIsA("Decal") and 14 or 0)
                         if cloudPos and (p.Position - cloudPos).Magnitude <= 18 then
                             bonus = bonus + 14 -- Приоритет токенам прямо под тучей!
+                        end
+                        if balPos and (p.Position - balPos).Magnitude <= 20 then
+                            bonus = bonus + 22 -- Приоритет токенам прямо под шарами!
                         end
                         if App.Config.PrioritizeRareTokens then
                             local c = p.Color
@@ -1123,6 +1193,23 @@ local function FindEventTarget()
         end
     end
     return nil, nil
+end
+
+-- Поиск зелёного круга падающего кокоса (WarningDisk) внутри поля
+local function FindFallingCoconut(field)
+    if not App.Config.CatchCoconuts then return nil end
+    local pf = Resolver.Get("Particles")
+    if not pf then return nil end
+    local _, hrp = Mover.GetChar()
+    if not hrp then return nil end
+    local best, bestD = nil, 75
+    for _, obj in ipairs(pf:GetChildren()) do
+        if obj.Name == "WarningDisk" and obj:IsA("BasePart") and obj.Parent and IsInField(obj.Position, field, 1) then
+            local d = (obj.Position - hrp.Position).Magnitude
+            if d < bestD then bestD = d; best = obj end
+        end
+    end
+    return best
 end
 
 function Farm.Step()
@@ -1221,16 +1308,35 @@ function Farm.Step()
             end
         end
 
+        -- ПРИОРИТЕТ #1: Падающий кокос — подбегаем в центр круга и СТОИМ на нём пока кокос не упадёт!
+        local cocoDisk = FindFallingCoconut(f)
+        if cocoDisk then
+            Mover.WalkTo(cocoDisk.Position, 2.0, 2.2)
+            local holdUntil = os.clock() + 2.6
+            while App.Alive() and App.Config.AutoFarm and cocoDisk.Parent and os.clock() < holdUntil do
+                local _, hNow, humNow = Mover.GetChar()
+                if not hNow or not humNow or humNow.Health <= 0 then break end
+                local flatD = Vector2.new(hNow.Position.X - cocoDisk.Position.X, hNow.Position.Z - cocoDisk.Position.Z).Magnitude
+                if flatD > 2.8 then
+                    pcall(function() humNow:MoveTo(cocoDisk.Position) end)
+                else
+                    Mover.StopWalk()
+                end
+                RunService.Heartbeat:Wait()
+            end
+            return
+        end
+
         local target = PickLootTarget(f)
         if target then
-            local ok = Mover.WalkTo(target.Position, 2.5, 3.8)
+            local ok = Mover.WalkTo(target.Position, 2.5, 4.2)
             if not ok or target.Parent then
                 local tries = (Farm.TokenTries[target] or 0) + 1
                 Farm.TokenTries[target] = tries
                 if tries >= 2 then Farm.TokenBlack[target] = os.clock() + 6; Farm.TokenTries[target] = nil end
             end
         else
-            Mover.WalkTo(NextPatternPos(f), 3.0, 4.0)
+            Mover.WalkTo(NextPatternPos(f), 3.0, 5.8)
         end
 
     elseif Farm.State == "Convert" then
@@ -1257,6 +1363,18 @@ function Farm.Step()
         if not curHrp or not curHum or curHum.Health <= 0 then return end
         if (curHrp.Position - pad.Position).Magnitude > 16 then Mover.WalkTo(pad.Position, 3.0, 6.0) end
         if App.Config.AutoMaskSwap then EquipMask("Honey Mask") end
+
+        -- Пауза перед сдачей мёда (ползунок ConvertWaitSec: даёт пчёлам и шару долететь до улья)
+        local waitSec = math.clamp(tonumber(App.Config.ConvertWaitSec) or 3, 0, 15)
+        if waitSec > 0 then
+            local waitUntil = os.clock() + waitSec
+            while App.Alive() and App.Config.AutoFarm and os.clock() < waitUntil do
+                local _, _, hWait = Mover.GetChar()
+                if not hWait or hWait.Health <= 0 then return end
+                task.wait(0.1)
+            end
+            if not App.Alive() or not App.Config.AutoFarm then return end
+        end
 
         local pBefore = Farm.GetStats()
         Remotes.Fire("PlayerHiveCommand", 1.2, "MakeHoney", "ToggleHoneyMaking")
@@ -1290,51 +1408,159 @@ function Farm.Step()
     end
 end
 
+local function fmtShort(n)
+    if n >= 1e12 then return string.format("%.2fT", n / 1e12)
+    elseif n >= 1e9 then return string.format("%.2fB", n / 1e9)
+    elseif n >= 1e6 then return string.format("%.2fM", n / 1e6)
+    elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end
+    return tostring(math.floor(n))
+end
+
+local function fmtDuration(sec)
+    sec = math.max(0, math.floor(sec))
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = sec % 60
+    return string.format("%02dч %02dм %02dс", h, m, s)
+end
+
+local function makeProgressBar(ratio, len)
+    len = len or 10
+    local filled = math.clamp(math.floor(ratio * len + 0.5), 0, len)
+    return string.rep("🟦", filled) .. string.rep("⬛", len - filled)
+end
+
+local cachedAvatarUrl = nil
+local function getAvatarThumb(req)
+    if cachedAvatarUrl ~= nil then return cachedAvatarUrl end
+    cachedAvatarUrl = ""
+    pcall(function()
+        local api = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds="
+            .. tostring(LocalPlayer.UserId) .. "&size=180x180&format=Png&isCircular=false"
+        local r = req({ Url = api, Method = "GET" })
+        if type(r) == "table" and type(r.Body) == "string" then
+            local dec = HttpService:JSONDecode(r.Body)
+            if dec and dec.data and dec.data[1] and type(dec.data[1].imageUrl) == "string" then
+                cachedAvatarUrl = dec.data[1].imageUrl
+            end
+        end
+    end)
+    return cachedAvatarUrl
+end
+
 local function SendWebhook(title)
     local url = tostring(App.Config.WebhookUrl or ""):gsub("%s+", "")
-    if url == "" or not string.find(url, "^https://") then return false end
+    if url == "" then return false, "Вставь ссылку на Webhook!" end
+    if not string.find(url, "^https://") then return false, "URL должен начинаться с https://" end
+
     local req = (type(request) == "function" and request)
         or (type(http_request) == "function" and http_request)
+        or (type(http) == "table" and type(http.request) == "function" and http.request)
         or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
-    if not req then return false end
+        or (type(fluxus) == "table" and type(fluxus.request) == "function" and fluxus.request)
+    if not req then return false, "Экзекутор не поддерживает request()" end
 
     local pol, cap, honey = Farm.GetStats()
+    local ratio = math.clamp(pol / cap, 0, 1)
+    local pct = math.floor(ratio * 100)
     local elapsed = math.max(1, os.clock() - App.StartTime)
     local gained = math.max(0, honey - (App.StartHoney or honey))
-    local perHr = math.floor((gained / elapsed) * 3600)
+    local perHr = (gained / elapsed) * 3600
+
+    local activePl = GetMyActivePlanters()
+    local plNames = {}
+    for _, pl in ipairs(activePl) do
+        local label = tostring(pl.name)
+        if pl.pct then label = label .. string.format(" (%d%%)", math.floor(pl.pct)) end
+        table.insert(plNames, label)
+    end
+    local plText = (#plNames > 0) and table.concat(plNames, "\n") or "Нет активных"
+
+    local avatarUrl = getAvatarThumb(req)
+    local stateColors = {
+        Collect = 3718399,    -- Голубой (Ocean Frost)
+        Convert = 16434278,   -- Золотой (Улей)
+        Planter = 12158975,   -- Фиолетовый (Плантеры)
+        ["BUG RUN"] = 6283775,-- Циан (Мобики/тикеты)
+        Idle = 8029338,       -- Серый
+    }
+    local embedColor = stateColors[Farm.State] or 3718399
+
+    local embed = {
+        author = {
+            name = "aqumae dlc v6.0  •  " .. LocalPlayer.Name,
+            icon_url = (avatarUrl ~= "" and avatarUrl) or nil,
+        },
+        title = title or ("🍯 Отчёт фарма  •  " .. tostring(App.Config.SelectedField)),
+        description = string.format(
+            "**Статус:** `%s`   •   **Время работы:** `%s`\n**Рюкзак:** `%s / %s` (**%d%%**)\n%s",
+            tostring(Farm.State),
+            fmtDuration(elapsed),
+            fmtShort(pol),
+            fmtShort(cap),
+            pct,
+            makeProgressBar(ratio, 10)
+        ),
+        color = embedColor,
+        thumbnail = (avatarUrl ~= "" and { url = avatarUrl }) or nil,
+        fields = {
+            { name = "🍯 Всего мёда", value = "**" .. fmtShort(honey) .. "**", inline = true },
+            { name = "📈 За сессию", value = "**+" .. fmtShort(gained) .. "**", inline = true },
+            { name = "⚡ Скорость", value = "**" .. fmtShort(perHr) .. " / ч**", inline = true },
+            { name = "🗺️ Поле", value = tostring(App.Config.SelectedField), inline = true },
+            { name = "☁️ Режим", value = (App.Config.FarmUnderClouds and "Под тучей" or "Стандарт") .. (App.Config.FarmUnderBalloon and " + Шар" or ""), inline = true },
+            { name = "✿ Плантеры (" .. tostring(#activePl) .. "/3)", value = plText, inline = true },
+        },
+        footer = {
+            text = "aqumae dlc v6.0 • Obsidian Frost • BSS",
+        },
+        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    }
+
     local body = HttpService:JSONEncode({
-        username = "aqumae dlc v6.0",
-        embeds = {{
-            title = title or "aqumae dlc • Status Report",
-            color = 3718399,
-            fields = {
-                { name = "Field", value = tostring(App.Config.SelectedField), inline = true },
-                { name = "State", value = tostring(Farm.State), inline = true },
-                { name = "Session Honey", value = tostring(math.floor(gained)), inline = true },
-                { name = "Honey / hr", value = tostring(perHr), inline = true },
-                { name = "Pollen", value = string.format("%d / %d", math.floor(pol), math.floor(cap)), inline = true },
-                { name = "Uptime", value = string.format("%d min", math.floor(elapsed / 60)), inline = true },
-            },
-        }},
+        username = "aqumae dlc",
+        avatar_url = (avatarUrl ~= "" and avatarUrl) or nil,
+        embeds = { embed },
     })
-    return pcall(function()
-        req({ Url = url, Method = "POST", Headers = { ["Content-Type"] = "application/json" }, Body = body })
+
+    local ok, res = pcall(function()
+        return req({
+            Url = url,
+            Method = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body = body,
+        })
     end)
+    if not ok then
+        return false, "Ошибка запроса"
+    end
+    if type(res) == "table" and res.StatusCode then
+        if res.StatusCode >= 200 and res.StatusCode < 300 then
+            return true, "Webhook OK (" .. tostring(res.StatusCode) .. ")"
+        end
+        return false, "Discord HTTP " .. tostring(res.StatusCode)
+    end
+    return true, "Webhook отправлен!"
 end
+
+App.Janitor:Add(RunService.Heartbeat:Connect(function()
+    if not App.Alive() then return end
+    if App.Config.AutoDig and Farm.State ~= "Convert" and Farm.State ~= "GoField" and Farm.State ~= "Planter" then
+        pcall(Collector.Swing)
+    else
+        releaseSafeMouse()
+    end
+end))
 
 App.Janitor:Spawn(function()
     while App.Alive() do
-        pcall(function()
-            if App.Config.AutoDig and Farm.State ~= "Convert" and Farm.State ~= "GoField" and Farm.State ~= "Planter" then
-                Collector.Swing()
-            end
-        end)
-        task.wait(0.04)
+        pcall(Farm.Step)
+        if Farm.State == "Collect" then
+            RunService.Heartbeat:Wait()
+        else
+            task.wait(0.04)
+        end
     end
-end)
-
-App.Janitor:Spawn(function()
-    while App.Alive() do pcall(Farm.Step); task.wait(0.04) end
 end)
 
 App.Janitor:Spawn(function()
@@ -1367,7 +1593,7 @@ App.Janitor:Spawn(function()
             end
             local hookIv = math.clamp(tonumber(App.Config.WebhookIntervalMin) or 30, 5, 120) * 60
             if App.Config.WebhookUrl ~= "" and (os.clock() - lastHook) >= hookIv then
-                lastHook = os.clock(); SendWebhook("aqumae dlc • Periodic Report")
+                lastHook = os.clock(); SendWebhook()
             end
         end)
         task.wait(1.0)
@@ -1378,8 +1604,13 @@ end)
 -- // 5. OBSIDIAN FROST LIQUID GLASS UI v6.0
 -- // -------------------------------------------------------------------------
 do
-    for _, g in ipairs(PlayerGui:GetChildren()) do
-        if g.Name == "AqumaeDLC_Gui" or g.Name == "AqumaeDLC_BlackAFK" then pcall(function() g:Destroy() end) end
+    local GuiRoot = (type(gethui) == "function" and pcall(gethui) and gethui()) or PlayerGui
+    for _, parent in ipairs({ GuiRoot, PlayerGui }) do
+        if parent then
+            for _, g in ipairs(parent:GetChildren()) do
+                if g.Name == "AqumaeDLC_Gui" or g.Name == "AqumaeDLC_BlackAFK" then pcall(function() g:Destroy() end) end
+            end
+        end
     end
 
     local THEMES = {
@@ -1446,7 +1677,7 @@ do
 
     -- // BLACK SCREEN AFK OVERLAY
     local BlackGui = Instance.new("ScreenGui")
-    BlackGui.Name = "AqumaeDLC_BlackAFK"; BlackGui.ResetOnSpawn = false; BlackGui.IgnoreGuiInset = true; BlackGui.DisplayOrder = 998; BlackGui.Enabled = false; BlackGui.Parent = PlayerGui
+    BlackGui.Name = "AqumaeDLC_BlackAFK"; BlackGui.ResetOnSpawn = false; BlackGui.IgnoreGuiInset = true; BlackGui.DisplayOrder = 998; BlackGui.Enabled = false; BlackGui.Parent = GuiRoot
     App.Janitor:Add(BlackGui)
 
     local BlackBg = Instance.new("Frame"); BlackBg.Size = UDim2.new(1, 0, 1, 0); BlackBg.BackgroundColor3 = Color3.fromRGB(5, 6, 11); BlackBg.BorderSizePixel = 0; BlackBg.Parent = BlackGui
@@ -1466,10 +1697,10 @@ do
     end
     BlackExitBtn.MouseButton1Click:Connect(function() App.SetBlackScreen(false) end)
 
-    -- // MAIN WINDOW
+    -- // MAIN WINDOW (Protected in gethui() when supported!)
     local ScreenGui = Instance.new("ScreenGui")
     ScreenGui.Name = "AqumaeDLC_Gui"; ScreenGui.ResetOnSpawn = false; ScreenGui.IgnoreGuiInset = true; ScreenGui.DisplayOrder = 999
-    ScreenGui.Parent = PlayerGui
+    ScreenGui.Parent = GuiRoot
     App.Janitor:Add(ScreenGui)
 
     local MainWindow = Instance.new("Frame")
@@ -1486,11 +1717,19 @@ do
         local ok, over = pcall(function()
             local m = UserInputService:GetMouseLocation()
             local inset = GuiService:GetGuiInset()
+            -- 1. Точная проверка попадания курсора в наше окно (работает даже в gethui!)
+            if MainWindow.Visible and UI.MenuOpen then
+                local pos, sz = MainWindow.AbsolutePosition, MainWindow.AbsoluteSize
+                local mx, my = m.X, m.Y - inset.Y
+                if mx >= pos.X and mx <= (pos.X + sz.X) and my >= pos.Y and my <= (pos.Y + sz.Y) then
+                    return true
+                end
+            end
+            -- 2. Проверка магазинов и кнопок самой игры (Dapper Bear и др.)
             local objs = PlayerGui:GetGuiObjectsAtPosition(m.X, m.Y - inset.Y)
             for _, obj in ipairs(objs) do
                 if obj.Visible then
-                    if obj == MainWindow or obj:IsDescendantOf(MainWindow) or obj == BlackExitBtn then return true end
-                    if (obj:IsA("GuiButton") or obj:IsA("ScrollingFrame") or obj:IsA("TextBox") or obj.Active)
+                    if (obj:IsA("GuiButton") or obj:IsA("ScrollingFrame") or obj:IsA("TextBox"))
                         and not obj:IsDescendantOf(BlackGui) then return true end
                 end
             end
@@ -1854,6 +2093,10 @@ do
 
         local plBtn = Instance.new("TextButton"); plBtn.Position = UDim2.new(0, 10, 0, 46); plBtn.Size = UDim2.new(1, -20, 0, 36); plBtn.BackgroundColor3 = Glass.Panel; plBtn.BackgroundTransparency = 0.18; plBtn.TextColor3 = Glass.Silver; plBtn.Font = Enum.Font.GothamMedium; plBtn.TextSize = 11; plBtn.TextXAlignment = Enum.TextXAlignment.Left; plBtn.AutoButtonColor = false; plBtn.ZIndex = 10; plBtn.Parent = wrap; Round(plBtn, 9); SpecularRim(plBtn, 1, 0.50, 0.75)
         local fldBtn = Instance.new("TextButton"); fldBtn.Position = UDim2.new(0, 10, 0, 88); fldBtn.Size = UDim2.new(1, -20, 0, 36); fldBtn.BackgroundColor3 = Glass.Panel; fldBtn.BackgroundTransparency = 0.18; fldBtn.TextColor3 = Glass.Silver; fldBtn.Font = Enum.Font.GothamMedium; fldBtn.TextSize = 11; fldBtn.TextXAlignment = Enum.TextXAlignment.Left; fldBtn.AutoButtonColor = false; fldBtn.ZIndex = 10; fldBtn.Parent = wrap; Round(fldBtn, 9); SpecularRim(fldBtn, 1, 0.50, 0.75)
+        plBtn.MouseEnter:Connect(function() Tween(plBtn, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.08 }) end)
+        plBtn.MouseLeave:Connect(function() Tween(plBtn, T_SNAP, { BackgroundColor3 = Glass.Panel, BackgroundTransparency = 0.18 }) end)
+        fldBtn.MouseEnter:Connect(function() Tween(fldBtn, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.08 }) end)
+        fldBtn.MouseLeave:Connect(function() Tween(fldBtn, T_SNAP, { BackgroundColor3 = Glass.Panel, BackgroundTransparency = 0.18 }) end)
 
         local open = false
         header.MouseButton1Click:Connect(function()
@@ -1959,8 +2202,8 @@ do
     AddToggle(pFarm, "FARM UNDER CLOUDS (ТУЧА)", "FarmUnderClouds", nil, "Stays under active field clouds (+25% pollen & regen)")
     AddToggle(pFarm, "FARM UNDER BALLOON", "FarmUnderBalloon", nil, "Centers pattern under your Buoyant Bee balloon")
     AddSection(pFarm, "Collector & Sprinklers")
-    AddToggle(pFarm, "AUTO DIG", "AutoDig", nil, "Shop-safe hybrid swing (auto-pauses on UI/shops)")
-    AddSlider(pFarm, "DIG INTERVAL", "DigInterval", 0.10, 0.45, 0.02, "s")
+    AddToggle(pFarm, "AUTO DIG", "AutoDig", nil, "Continuous max-speed hold (auto-pauses on UI/shops)")
+    AddSlider(pFarm, "DIG INTERVAL", "DigInterval", 0.05, 0.35, 0.01, "s")
     AddToggle(pFarm, "AUTO SPRINKLER", "AutoSprinkler", nil, "Auto-places sprinklers upon landing")
     AddSlider(pFarm, "SPRINKLER COUNT", "SprinklerCount", 1, 4, 1, "")
     AddSection(pFarm, "Hive Pro Mechanics")
@@ -1985,8 +2228,11 @@ do
     AddDropdown(pPlanter, "HARVEST MODE", { "100% Full", "80% Fast", "Timer" }, "PlanterHarvestMode")
     AddSlider(pPlanter, "TIMER HARVEST INTERVAL", "PlanterTimerMin", 15, 180, 5, " min")
     AddToggle(pPlanter, "LOOT SWEEP AFTER HARVEST", "PlanterLootSweep", nil, "Vacuums all waxes, tickets & tokens after harvest")
-    AddButton(pPlanter, "RUN PLANTER CYCLE NOW", function()
+    AddButton(pPlanter, "PLANT ENABLED SLOTS / RUN CYCLE NOW", function()
         task.spawn(function() Farm.RunPlanterCycle(false); App.Notify("Planter Cycle Complete") end)
+    end, true)
+    AddButton(pPlanter, "FORCE HARVEST ALL ACTIVE PLANTERS", function()
+        task.spawn(function() Farm.RunPlanterCycle(true); App.Notify("All Planters Harvested!") end)
     end)
     AddSection(pPlanter, "Rotation Queue (Click slot to edit)")
     for i = 1, 9 do AddPlanterSlotCard(pPlanter, i) end
@@ -2013,6 +2259,7 @@ do
     -- 4. CONVERT & HIVE
     AddSection(pConv, "Pollen Conversion")
     AddSlider(pConv, "CONVERT AT", "ConvertAt", 50, 100, 5, "%")
+    AddSlider(pConv, "WAIT BEFORE CONVERT", "ConvertWaitSec", 0, 15, 1, "s")
     AddToggle(pConv, "USE CONVERTERS IN FIELD", "UseConvertersInField")
     AddToggle(pConv, "AUTO MICRO-CONVERTER", "AutoMicro")
     AddToggle(pConv, "AUTO HONEYSUCKLE", "AutoHoneysuckle")
@@ -2091,16 +2338,63 @@ do
     AddSection(pSafe, "Discord Webhook Monitor")
     AddInput(pSafe, "https://discord.com/api/webhooks/...", "WebhookUrl")
     AddSlider(pSafe, "REPORT INTERVAL", "WebhookIntervalMin", 5, 60, 5, " min")
-    AddButton(pSafe, "SEND TEST WEBHOOK REPORT", function()
-        task.spawn(function() local ok = SendWebhook("aqumae dlc • Test Report"); App.Notify(ok and "Webhook Sent!" or "Invalid URL / Unsupported") end)
-    end)
+    AddButton(pSafe, "✓ CHECK / TEST WEBHOOK", function()
+        App.Notify("Проверка Webhook...")
+        task.spawn(function()
+            local ok, info = SendWebhook("✅ Вебхук подключён • Тестовый отчёт")
+            App.Notify((ok and "✓ " or "✗ ") .. tostring(info))
+        end)
+    end, true)
 
-    -- 8. VISUAL & CUSTOM GIF
+    -- 8. VISUAL & CUSTOM GIF FOLDER SCANNER
+    local gifFiles, gifIdx = {}, 0
+    local function ScanGifFolders()
+        gifFiles = {}
+        if type(isfolder) == "function" and type(makefolder) == "function" then
+            if not isfolder("aqumae_gifs") then pcall(makefolder, "aqumae_gifs") end
+        end
+        if type(listfiles) ~= "function" then return 0 end
+        local seen = {}
+        for _, dir in ipairs({ "aqumae_gifs", "gifs" }) do
+            if type(isfolder) ~= "function" or isfolder(dir) then
+                local okL, files = pcall(listfiles, dir)
+                if okL and type(files) == "table" then
+                    for _, path in ipairs(files) do
+                        local norm = tostring(path):gsub("\\", "/")
+                        local low = string.lower(norm)
+                        if not seen[norm] and (string.find(low, "%.webm$") or string.find(low, "%.mp4$")
+                            or string.find(low, "%.png$") or string.find(low, "%.jpg$") or string.find(low, "%.gif$")) then
+                            seen[norm] = true
+                            table.insert(gifFiles, norm)
+                        end
+                    end
+                end
+            end
+        end
+        return #gifFiles
+    end
+    ScanGifFolders()
+
     AddSection(pVisual, "Obsidian Liquid Glass Theme")
     AddDropdown(pVisual, "LIVE THEME", { "OceanFrost", "Aurora", "Sakura", "Cyber", "Abyss", "Crimson", "Emerald" }, "BgTheme", ApplyThemeVisuals)
     AddSlider(pVisual, "GLASS TRANSPARENCY", "BgOpacity", 0.04, 0.42, 0.02, "", ApplyOpacity)
-    AddSection(pVisual, "Custom GIF / Video / SpriteSheet")
-    AddInput(pVisual, "bg.webm / AssetID / video:ID (пусто = Live)", "CustomBgSource", ApplyCustomMedia)
+    AddSection(pVisual, "GIF Folder (workspace/aqumae_gifs или gifs)")
+    AddButton(pVisual, "▶ NEXT GIF FROM FOLDER (" .. tostring(#gifFiles) .. " FOUND)", function()
+        if #gifFiles == 0 then ScanGifFolders() end
+        if #gifFiles == 0 then
+            App.Notify("Закинь .webm/.png в папку aqumae_gifs или gifs!")
+            return
+        end
+        gifIdx = (gifIdx % #gifFiles) + 1
+        local pick = gifFiles[gifIdx]
+        ApplyCustomMedia(pick)
+        App.SaveConfig(); syncAllUI()
+    end, true)
+    AddButton(pVisual, "↻ RESCAN GIF FOLDERS (aqumae_gifs / gifs)", function()
+        local cnt = ScanGifFolders()
+        App.Notify("Найдено медиафайлов: " .. tostring(cnt))
+    end)
+    AddInput(pVisual, "aqumae_gifs/bg.webm / AssetID / video:ID", "CustomBgSource", ApplyCustomMedia)
     AddSlider(pVisual, "SPRITE COLS (PNG GIF)", "SpriteCols", 1, 16, 1, "", function() ApplyCustomMedia(App.Config.CustomBgSource) end)
     AddSlider(pVisual, "SPRITE ROWS (PNG GIF)", "SpriteRows", 1, 16, 1, "", function() ApplyCustomMedia(App.Config.CustomBgSource) end)
     AddSlider(pVisual, "GIF FPS", "GifFps", 4, 30, 1, " fps")
