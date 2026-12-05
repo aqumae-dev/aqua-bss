@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // aqumae dlc  |  Animated Glass GUI + Sky-Drop & Fast Walk AutoFarm
+-- // aqumae dlc v2.1  |  Audited Liquid Glass + Sky-Drop Walk Farm + Full Suite
 -- // =========================================================================
 
 if not game:IsLoaded() then
@@ -19,18 +19,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 -- // -------------------------------------------------------------------------
--- // 1. LIFECYCLE & CONFIG
+-- // 1. LIFECYCLE, ANTI-AFK & CONFIG
 -- // -------------------------------------------------------------------------
 local App = {
     Alive = function()
         return env.AqumaeDLC_RunId == RUN_ID
     end,
     Janitor = {},
+    StartTime = os.clock(),
+    StartHoney = nil,
 }
 
 local function destroySafe(item)
@@ -78,16 +81,19 @@ env.AqumaeDLC_Cleanup = function()
     App.Janitor:Cleanup()
 end
 
-local CONFIG_FILE = "aqumae_dlc_config.json"
+local CONFIG_FILE = "aqumae_dlc_v2_config.json"
 
 App.DefaultConfig = {
     AutoFarm = false,
     SelectedField = "Blue Flower Field",
     AutoDig = true,
-    DigInterval = 0.18,
+    DigInterval = 0.16,
     CollectTokens = true,
     PopBubbles = true,
     AutoSprinkler = true,
+    SprinklerCount = 1,
+    MobDodge = true,
+    AntiAFK = true,
 
     ConvertAt = 85,
     UseConvertersInField = true,
@@ -96,14 +102,27 @@ App.DefaultConfig = {
     AutoCoconut = true,
     HiveConvertFallback = true,
 
-    EnableSpeed = true,
-    WalkSpeed = 60,
-    FlySpeed = 78,
-    SkyHeight = 45,
+    AutoWealthClock = true,
+    AutoGumdrops = false,
+    AutoStinger = false,
+    AutoGlitter = false,
+    AutoCloudVial = false,
+    AutoHoneyDisp = false,
+    AutoBlueDisp = false,
+    AutoRedDisp = false,
+    AutoTreatDisp = false,
+    AutoGlueDisp = false,
 
-    BgTheme = "Aurora", -- "Aurora", "Sakura", "Cyber", "Abyss"
+    EnableSpeed = true,
+    WalkSpeed = 62,
+    EnableJump = false,
+    JumpPower = 70,
+    FlySpeed = 82,
+    SkyHeight = 46,
+
+    BgTheme = "Aurora",
     CustomBgId = "",
-    BgOpacity = 0.16,
+    BgOpacity = 0.14,
 }
 
 App.Config = {}
@@ -137,8 +156,18 @@ end
 
 App.LoadConfig()
 
+-- Anti-AFK защита от 20-минутного кика
+App.Janitor:Add(LocalPlayer.Idled:Connect(function()
+    if App.Alive() and App.Config.AntiAFK then
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
+        end)
+    end
+end))
+
 -- // -------------------------------------------------------------------------
--- // 2. RESOLVER & REMOTES
+-- // 2. RESOLVER & REMOTES (WITH SELF-HEALING CIRCUIT BREAKER)
 -- // -------------------------------------------------------------------------
 local Resolver = { Cache = {} }
 
@@ -146,6 +175,7 @@ local PATHS = {
     ToolCollect = { "ReplicatedStorage.Events.ToolCollect", "ReplicatedStorage.Remotes.ToolCollect" },
     PlayerActivesCommand = { "ReplicatedStorage.Events.PlayerActivesCommand", "ReplicatedStorage.Remotes.PlayerActivesCommand" },
     PlayerHiveCommand = { "ReplicatedStorage.Events.PlayerHiveCommand", "ReplicatedStorage.Remotes.PlayerHiveCommand" },
+    ToyEvent = { "ReplicatedStorage.Events.ToyEvent", "ReplicatedStorage.Remotes.ToyEvent" },
     Honeycombs = { "Workspace.Honeycombs" },
     FlowerZones = { "Workspace.FlowerZones" },
     Collectibles = { "Workspace.Collectibles" },
@@ -220,7 +250,7 @@ local Remotes = { LastFire = {}, ErrCount = {}, TrippedAt = {} }
 function Remotes.Fire(key, interval, rateKey, ...)
     local rk = tostring(rateKey or key)
     local now = os.clock()
-    if (now - (Remotes.LastFire[rk] or -1e9)) < (interval or 0.35) then
+    if (now - (Remotes.LastFire[rk] or -1e9)) < (interval or 0.30) then
         return false, "rate_limited"
     end
     if (Remotes.ErrCount[key] or 0) >= 5 then
@@ -258,7 +288,7 @@ function Remotes.Fire(key, interval, rateKey, ...)
 end
 
 -- // -------------------------------------------------------------------------
--- // 3. MOVER (SKY-DROP TRAVEL + PURE WALK FARMING) & COLLECTOR
+-- // 3. MOVER (SKY-DROP TRAVEL + PURE WALK FARMING) & FIXED AUTO-DIG
 -- // -------------------------------------------------------------------------
 local Mover = {
     Token = 0,
@@ -266,6 +296,7 @@ local Mover = {
     Holding = nil,
     HoldingHum = nil,
     SavedCollide = {},
+    NoclipActive = false,
 }
 
 function Mover.GetChar()
@@ -276,7 +307,9 @@ end
 
 local function setNoclip(char, enable)
     if enable and char then
+        if Mover.NoclipActive then setNoclip(nil, false) end
         Mover.SavedCollide = {}
+        Mover.NoclipActive = true
         for _, part in ipairs(char:GetDescendants()) do
             if part:IsA("BasePart") and part.CanCollide then
                 Mover.SavedCollide[part] = true
@@ -290,6 +323,14 @@ local function setNoclip(char, enable)
             end
         end
         Mover.SavedCollide = {}
+        Mover.NoclipActive = false
+    end
+end
+
+function Mover.StopWalk()
+    local _, hrp, hum = Mover.GetChar()
+    if hrp and hum and hum.Health > 0 then
+        pcall(function() hum:MoveTo(hrp.Position) end)
     end
 end
 
@@ -314,11 +355,12 @@ function Mover.Release()
     setNoclip(nil, false)
     Mover.Holding = nil
     Mover.HoldingHum = nil
+    Mover.StopWalk()
 end
 
 App.Janitor:Add(function() Mover.Release() end)
 
-local function tweenSegment(hrp, hum, destPos, myToken, speed)
+local function tweenSegment(hrp, hum, destPos, myToken, speed, force)
     local dist = (hrp.Position - destPos).Magnitude
     if dist <= 1.5 then return true end
     local duration = math.max(0.05, dist / speed)
@@ -335,7 +377,7 @@ local function tweenSegment(hrp, hum, destPos, myToken, speed)
     local t0 = os.clock()
     local maxTime = duration + 4
     tw:Play()
-    while App.Alive() and App.Config.AutoFarm and Mover.Token == myToken do
+    while App.Alive() and (force or App.Config.AutoFarm) and Mover.Token == myToken do
         if not hrp.Parent or not hum.Parent or hum.Health <= 0 or (os.clock() - t0) >= maxTime then
             break
         end
@@ -353,9 +395,9 @@ local function tweenSegment(hrp, hum, destPos, myToken, speed)
     return completed and Mover.Token == myToken
 end
 
--- Высокий подлёт над препятствиями -> полёт точно в центр цели -> сброс и падение на ноги
-function Mover.SkyDropTo(targetPos)
-    if not App.Alive() or not App.Config.AutoFarm or typeof(targetPos) ~= "Vector3" then
+-- Высокий подлёт -> перелёт ровно в центр -> сброс и падение на ноги
+function Mover.SkyDropTo(targetPos, force)
+    if not App.Alive() or (not force and not App.Config.AutoFarm) or typeof(targetPos) ~= "Vector3" then
         return false
     end
     local char, hrp, hum = Mover.GetChar()
@@ -363,8 +405,8 @@ function Mover.SkyDropTo(targetPos)
 
     Mover.Release()
     local myToken = Mover.Token
-    local speed = math.clamp(tonumber(App.Config.FlySpeed) or 78, 35, 130)
-    local skyY = math.max(hrp.Position.Y, targetPos.Y) + math.clamp(tonumber(App.Config.SkyHeight) or 45, 25, 80)
+    local speed = math.clamp(tonumber(App.Config.FlySpeed) or 82, 35, 130)
+    local skyY = math.max(hrp.Position.Y, targetPos.Y) + math.clamp(tonumber(App.Config.SkyHeight) or 46, 25, 80)
 
     pcall(function()
         if hum.Sit then hum.Sit = false end
@@ -375,17 +417,14 @@ function Mover.SkyDropTo(targetPos)
     Mover.Holding = hrp
     Mover.HoldingHum = hum
 
-    -- 1. Поднимаемся высоко вверх
-    local ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, speed * 1.15)
-    -- 2. Летим по верху ровно в центр поля / улья
+    local ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, speed * 1.15, force)
     if ok then
-        ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, skyY, targetPos.Z), myToken, speed)
+        ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, skyY, targetPos.Z), myToken, speed, force)
     end
-    -- 3. Подлетаем чуть ниже над центром и отпускаем персонажа, чтобы он упал на ноги
     if ok then
         local dropY = targetPos.Y + 14
         if skyY > dropY + 4 then
-            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.35)
+            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.35, force)
         end
     end
 
@@ -393,22 +432,19 @@ function Mover.SkyDropTo(targetPos)
         Mover.Release()
     end
 
-    -- Ждём приземления на ноги (до 1.5 сек)
     if ok then
         local landDeadline = os.clock() + 1.5
-        while App.Alive() and App.Config.AutoFarm and os.clock() < landDeadline do
+        while App.Alive() and (force or App.Config.AutoFarm) and os.clock() < landDeadline do
             local _, hCheck, humCheck = Mover.GetChar()
             if not hCheck or not humCheck or humCheck.Health <= 0 then return false end
-            if humCheck.FloorMaterial ~= Enum.Material.Air then
-                break
-            end
+            if humCheck.FloorMaterial ~= Enum.Material.Air then break end
             task.wait(0.05)
         end
     end
     return ok
 end
 
--- Пеший шаг по полю на скорости с авто-прыжком при препятствии
+-- Пешее движение по полю с авто-прыжком при застревании
 function Mover.WalkTo(pos, timeout, arriveDist)
     if not App.Alive() or not App.Config.AutoFarm or typeof(pos) ~= "Vector3" then
         return false
@@ -425,18 +461,15 @@ function Mover.WalkTo(pos, timeout, arriveDist)
     local lastPos = hrp.Position
 
     while App.Alive() and App.Config.AutoFarm do
-        if not hrp.Parent or not hum.Parent or hum.Health <= 0 then
-            return false
-        end
+        if not hrp.Parent or not hum.Parent or hum.Health <= 0 then return false end
         local flatDist = Vector2.new(hrp.Position.X - pos.X, hrp.Position.Z - pos.Z).Magnitude
         if flatDist <= arriveDist and math.abs(hrp.Position.Y - pos.Y) <= 12 then
             return true
         end
         local now = os.clock()
-        if (now - t0) >= timeout then
-            return false
-        end
-        if (now - lastMoveCall) >= 0.30 then
+        if (now - t0) >= timeout then return false end
+
+        if (now - lastMoveCall) >= 0.28 then
             lastMoveCall = now
             pcall(function()
                 if hum.Sit then hum.Sit = false end
@@ -446,48 +479,89 @@ function Mover.WalkTo(pos, timeout, arriveDist)
         if (hrp.Position - lastPos).Magnitude >= 1.2 then
             lastPos = hrp.Position
             lastProgress = now
-        elseif (now - lastProgress) >= 0.60 then
+        elseif (now - lastProgress) >= 0.55 then
             lastProgress = now
             pcall(function() hum.Jump = true end)
         end
         task.wait(0.04)
     end
+
+    Mover.StopWalk()
     return false
 end
 
+-- Безопасная поддержка WalkSpeed, JumpPower и Mob Dodge
 local wasSpeedActive = false
+local wasJumpActive = false
+local lastHealth = nil
+
 App.Janitor:Spawn(function()
     while App.Alive() do
         local _, _, hum = Mover.GetChar()
-        local shouldBoost = App.Config.EnableSpeed or App.Config.AutoFarm
-        if shouldBoost then
-            wasSpeedActive = true
-            if hum and hum.Health > 0 then
-                local ws = math.clamp(tonumber(App.Config.WalkSpeed) or 60, 16, 100)
-                if hum.WalkSpeed ~= ws then hum.WalkSpeed = ws end
+        if hum and hum.Health > 0 then
+            if App.Config.MobDodge and lastHealth and hum.Health < lastHealth - 1 then
+                pcall(function() hum.Jump = true end)
             end
-        elseif wasSpeedActive then
-            wasSpeedActive = false
-            if hum and hum.Health > 0 then hum.WalkSpeed = 16 end
+            lastHealth = hum.Health
+
+            local shouldSpeed = App.Config.EnableSpeed or App.Config.AutoFarm
+            if shouldSpeed then
+                wasSpeedActive = true
+                local ws = math.clamp(tonumber(App.Config.WalkSpeed) or 62, 16, 100)
+                if hum.WalkSpeed ~= ws then pcall(function() hum.WalkSpeed = ws end) end
+            elseif wasSpeedActive then
+                wasSpeedActive = false
+                pcall(function() hum.WalkSpeed = 16 end)
+            end
+
+            if App.Config.EnableJump then
+                wasJumpActive = true
+                local jp = math.clamp(tonumber(App.Config.JumpPower) or 70, 50, 120)
+                pcall(function()
+                    if hum.UseJumpPower then
+                        if hum.JumpPower ~= jp then hum.JumpPower = jp end
+                    else
+                        local jh = math.clamp((jp - 50) * 0.25 + 7.2, 7.2, 26)
+                        if math.abs(hum.JumpHeight - jh) > 0.2 then hum.JumpHeight = jh end
+                    end
+                end)
+            elseif wasJumpActive then
+                wasJumpActive = false
+                pcall(function()
+                    if hum.UseJumpPower then hum.JumpPower = 50 else hum.JumpHeight = 7.2 end
+                end)
+            end
+        else
+            lastHealth = nil
         end
-        task.wait(0.12)
+        task.wait(0.10)
     end
 end)
 
-local Collector = { LastEquipCheck = 0 }
+-- // FIXED 100% WORKING AUTO-DIG (Tool.ClickEvent + Character ClickEvent + ToolCollect + Activate)
+local Collector = { LastSwing = 0, LastEquipCheck = 0 }
+
+function Collector.GetEquippedTool()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("Tool") then return c end
+    end
+    return nil
+end
 
 function Collector.EnsureEquipped()
-    local char, _, hum = Mover.GetChar()
-    if not char or not hum or hum.Health <= 0 then return false end
-    for _, c in ipairs(char:GetChildren()) do
-        if c:IsA("Tool") then return true end
-    end
+    local tool = Collector.GetEquippedTool()
+    if tool then return tool end
+
+    local _, _, hum = Mover.GetChar()
+    if not hum or hum.Health <= 0 then return nil end
     local now = os.clock()
-    if (now - Collector.LastEquipCheck) < 0.35 then return false end
+    if (now - Collector.LastEquipCheck) < 0.35 then return nil end
     Collector.LastEquipCheck = now
 
     local bp = LocalPlayer:FindFirstChild("Backpack")
-    if not bp then return false end
+    if not bp then return nil end
     local fallback = nil
     for _, item in ipairs(bp:GetChildren()) do
         if item:IsA("Tool") then
@@ -496,39 +570,57 @@ function Collector.EnsureEquipped()
                 or string.find(n, "petal", 1, true) or string.find(n, "tide", 1, true)
                 or string.find(n, "dark", 1, true) or string.find(n, "gummy", 1, true)
                 or string.find(n, "scoop", 1, true) or string.find(n, "rake", 1, true)
-                or string.find(n, "scythe", 1, true) or string.find(n, "staff", 1, true) then
+                or string.find(n, "scythe", 1, true) or string.find(n, "staff", 1, true)
+                or string.find(n, "vacuum", 1, true) or string.find(n, "clippers", 1, true)
+                or string.find(n, "magnet", 1, true) or string.find(n, "pulsar", 1, true)
+                or string.find(n, "bubble", 1, true) or string.find(n, "honey", 1, true) then
                 pcall(function() hum:EquipTool(item) end)
-                return true
+                return item
             end
             fallback = fallback or item
         end
     end
     if fallback then
         pcall(function() hum:EquipTool(fallback) end)
-        return true
+        return fallback
     end
-    return false
+    return nil
 end
 
 function Collector.Swing()
     if not App.Config.AutoDig then return false end
-    local iv = math.max(0.15, tonumber(App.Config.DigInterval) or 0.18)
-    if (os.clock() - (Remotes.LastFire["ToolCollect"] or -1e9)) < iv then return false end
-    Collector.EnsureEquipped()
-    local char = LocalPlayer.Character
-    if char then
-        for _, c in ipairs(char:GetChildren()) do
-            if c:IsA("Tool") then
-                pcall(function() c:Activate() end)
-                break
-            end
-        end
+    local now = os.clock()
+    local iv = math.clamp(tonumber(App.Config.DigInterval) or 0.16, 0.10, 0.60)
+    if (now - Collector.LastSwing) < iv then return false end
+    Collector.LastSwing = now
+
+    local tool = Collector.EnsureEquipped()
+    local fired = false
+
+    -- 1. Главный ремоут коллектора в BSS: ClickEvent внутри экипированного Tool (или в Character)
+    local clickEv = nil
+    if tool then
+        clickEv = tool:FindFirstChild("ClickEvent", true) or tool:FindFirstChildWhichIsA("RemoteEvent", true)
+        pcall(function() tool:Activate() end)
     end
-    return Remotes.Fire("ToolCollect", iv, "ToolCollect")
+    if not clickEv and LocalPlayer.Character then
+        clickEv = LocalPlayer.Character:FindFirstChild("ClickEvent", true)
+    end
+    if clickEv and clickEv:IsA("RemoteEvent") then
+        local ok = pcall(function() clickEv:FireServer() end)
+        if ok then fired = true end
+    end
+
+    -- 2. Синхронизирующий ремоут ToolCollect (с запасом 0.85*iv против дрейфа таймера)
+    if Remotes.Fire("ToolCollect", iv * 0.85, "ToolCollect") then
+        fired = true
+    end
+
+    return fired
 end
 
 -- // -------------------------------------------------------------------------
--- // 4. FARM ENGINE (1 ЛУЧШИЙ ПАТТЕРН: ПЛОТНАЯ ЦЕНТРОВАЯ ЗМЕЙКА ПЕШКОМ)
+-- // 4. FARM ENGINE, BUFFS & DISPENSERS
 -- // -------------------------------------------------------------------------
 local FIELDS = {
     { name = "Sunflower Field", cf = CFrame.new(-210, 4, 176), size = Vector3.new(60, 4, 70) },
@@ -568,6 +660,7 @@ local Farm = {
 
 App.Janitor:Add(LocalPlayer.CharacterAdded:Connect(function()
     Mover.Release()
+    lastHealth = nil
     if App.Config.AutoFarm then
         Farm.State = "GoField"
     end
@@ -575,21 +668,21 @@ end))
 
 function Farm.GetStats()
     local s = Resolver.Get("CoreStats")
-    if not s then return 0, 1 end
+    if not s then return 0, 1, 0, false end
     local pol = s:FindFirstChild("Pollen")
     local cap = s:FindFirstChild("Capacity")
-    return (pol and tonumber(pol.Value)) or 0, math.max(1, (cap and tonumber(cap.Value)) or 1)
+    local hon = s:FindFirstChild("Honey")
+    return (pol and tonumber(pol.Value)) or 0,
+           math.max(1, (cap and tonumber(cap.Value)) or 1),
+           (hon and tonumber(hon.Value)) or 0,
+           true
 end
 
 function Farm.GetField()
     local zFolder = Resolver.Get("FlowerZones")
     local zone = zFolder and zFolder:FindFirstChild(App.Config.SelectedField)
     if zone and zone:IsA("BasePart") then
-        return {
-            name = App.Config.SelectedField,
-            cf = zone.CFrame,
-            size = zone.Size,
-        }
+        return { name = App.Config.SelectedField, cf = zone.CFrame, size = zone.Size }
     end
     for _, f in ipairs(FIELDS) do
         if f.name == App.Config.SelectedField then return f end
@@ -660,25 +753,25 @@ function Farm.ConvertInField(force)
     return used or (Farm.GetStats() < pol0 * 0.85)
 end
 
--- Единственный лучший паттерн: компактная центровая змейка вокруг спринклера (как в Atlas/e_lol)
+-- Единственный лучший паттерн: плотная центровая змейка вокруг спринклера
 local CENTER_SNAKE = {
     Vector2.new(0, 0),
-    Vector2.new(0.45, 0),
-    Vector2.new(0.45, 0.45),
-    Vector2.new(0, 0.45),
-    Vector2.new(-0.45, 0.45),
-    Vector2.new(-0.45, 0),
-    Vector2.new(-0.45, -0.45),
-    Vector2.new(0, -0.45),
-    Vector2.new(0.45, -0.45),
-    Vector2.new(0.72, -0.25),
-    Vector2.new(0.72, 0.25),
-    Vector2.new(0.25, 0.72),
-    Vector2.new(-0.25, 0.72),
-    Vector2.new(-0.72, 0.25),
-    Vector2.new(-0.72, -0.25),
-    Vector2.new(-0.25, -0.72),
-    Vector2.new(0.25, -0.72),
+    Vector2.new(0.42, 0),
+    Vector2.new(0.42, 0.42),
+    Vector2.new(0, 0.42),
+    Vector2.new(-0.42, 0.42),
+    Vector2.new(-0.42, 0),
+    Vector2.new(-0.42, -0.42),
+    Vector2.new(0, -0.42),
+    Vector2.new(0.42, -0.42),
+    Vector2.new(0.70, -0.25),
+    Vector2.new(0.70, 0.25),
+    Vector2.new(0.25, 0.70),
+    Vector2.new(-0.25, 0.70),
+    Vector2.new(-0.70, 0.25),
+    Vector2.new(-0.70, -0.25),
+    Vector2.new(-0.25, -0.70),
+    Vector2.new(0.25, -0.70),
 }
 
 local function NextPatternPos(field)
@@ -708,7 +801,7 @@ local function PickTarget(field)
             for _, p in ipairs(col:GetChildren()) do
                 if eligible(p) and p.Transparency < 0.70 then
                     local d = (p.Position - hrp.Position).Magnitude
-                    if d <= 38 then
+                    if d <= 40 then
                         local hasDecal = p:FindFirstChildWhichIsA("Decal") ~= nil
                         local sc = d - (hasDecal and 15 or 0)
                         if sc < bestScore then bestScore = sc; best = p end
@@ -723,7 +816,7 @@ local function PickTarget(field)
             for _, b in ipairs(pf:GetChildren()) do
                 if b.Name == "Bubble" and eligible(b) then
                     local d = (b.Position - hrp.Position).Magnitude
-                    if d <= 34 and d < bestScore then bestScore = d; best = b end
+                    if d <= 36 and d < bestScore then bestScore = d; best = b end
                 end
             end
         end
@@ -763,7 +856,7 @@ function Farm.Step()
             Farm.State = "Collect"
             return
         end
-        if Mover.SkyDropTo(f.cf.Position) then
+        if Mover.SkyDropTo(f.cf.Position, false) then
             Farm.SprinklerDone = false
             Farm.SprinklerTries = 0
             Farm.StepIdx = 0
@@ -791,17 +884,17 @@ function Farm.Step()
             return
         end
 
-        if App.Config.AutoSprinkler and not Farm.SprinklerDone and Farm.SprinklerTries < 3 then
+        local maxSprinklers = math.clamp(tonumber(App.Config.SprinklerCount) or 1, 1, 4)
+        if App.Config.AutoSprinkler and not Farm.SprinklerDone and Farm.SprinklerTries < maxSprinklers then
             if hum.FloorMaterial ~= Enum.Material.Air then
                 if Remotes.Fire("PlayerActivesCommand", 0.85, "Sprinkler", { Name = "Sprinkler Builder" }) then
                     Farm.SprinklerTries = Farm.SprinklerTries + 1
-                    if Farm.SprinklerTries >= 3 then Farm.SprinklerDone = true end
+                    if Farm.SprinklerTries >= maxSprinklers then Farm.SprinklerDone = true end
                     task.wait(0.2)
                 end
             end
         end
 
-        -- На поле ходим ТОЛЬКО пешком на скорости
         local target = PickTarget(f)
         if target then
             local ok = Mover.WalkTo(target.Position, 2.5, 3.8)
@@ -833,10 +926,14 @@ function Farm.Step()
 
         local hive = Farm.GetHive()
         local pad = Farm.GetHivePad(hive)
-        if not pad then Farm.State = "GoField"; return end
+        if not pad then
+            task.wait(1.5)
+            Farm.State = "Collect"
+            return
+        end
 
         if (hrp.Position - pad.Position).Magnitude > 12 then
-            Mover.SkyDropTo(pad.Position)
+            Mover.SkyDropTo(pad.Position, false)
         end
         local _, curHrp, curHum = Mover.GetChar()
         if not curHrp or not curHum or curHum.Health <= 0 then return end
@@ -880,7 +977,7 @@ function Farm.Step()
     end
 end
 
--- Автокопание работает и при автофарме, и отдельно (пауза только у улья)
+-- Цикл автокопания (работает всегда при AutoDig = true, пауза только у улья)
 App.Janitor:Spawn(function()
     while App.Alive() do
         pcall(function()
@@ -888,10 +985,11 @@ App.Janitor:Spawn(function()
                 Collector.Swing()
             end
         end)
-        task.wait(0.06)
+        task.wait(0.05)
     end
 end)
 
+-- Основной цикл автофарма
 App.Janitor:Spawn(function()
     while App.Alive() do
         pcall(Farm.Step)
@@ -899,762 +997,1305 @@ App.Janitor:Spawn(function()
     end
 end)
 
--- // -------------------------------------------------------------------------
--- // 5. ANIMATED LIVE-GIF DARK GLASS UI (NO ACTIVE HUD)
--- // -------------------------------------------------------------------------
-for _, g in ipairs(PlayerGui:GetChildren()) do
-    if g.Name == "AqumaeDLC_Gui" then pcall(function() g:Destroy() end) end
-end
-
-local THEMES = {
-    Aurora = {
-        c1 = Color3.fromRGB(24, 210, 195),
-        c2 = Color3.fromRGB(95, 70, 240),
-        c3 = Color3.fromRGB(16, 120, 210),
-        accent = Color3.fromRGB(120, 235, 220),
-        particle = Color3.fromRGB(180, 255, 245),
-        dir = -1,
-    },
-    Sakura = {
-        c1 = Color3.fromRGB(255, 110, 175),
-        c2 = Color3.fromRGB(140, 55, 210),
-        c3 = Color3.fromRGB(255, 165, 205),
-        accent = Color3.fromRGB(255, 155, 200),
-        particle = Color3.fromRGB(255, 200, 225),
-        dir = 1,
-    },
-    Cyber = {
-        c1 = Color3.fromRGB(0, 225, 255),
-        c2 = Color3.fromRGB(255, 45, 145),
-        c3 = Color3.fromRGB(45, 95, 255),
-        accent = Color3.fromRGB(80, 225, 255),
-        particle = Color3.fromRGB(130, 240, 255),
-        dir = -1,
-    },
-    Abyss = {
-        c1 = Color3.fromRGB(120, 95, 255),
-        c2 = Color3.fromRGB(35, 45, 115),
-        c3 = Color3.fromRGB(185, 120, 255),
-        accent = Color3.fromRGB(175, 155, 255),
-        particle = Color3.fromRGB(220, 215, 255),
-        dir = -1,
-    },
-}
-
-local Glass = {
-    Base = Color3.fromRGB(10, 11, 16),
-    Row = Color3.fromRGB(16, 18, 26),
-    Hover = Color3.fromRGB(26, 30, 44),
-    White = Color3.fromRGB(246, 248, 252),
-    Silver = Color3.fromRGB(190, 198, 214),
-    Dim = Color3.fromRGB(128, 136, 152),
-    Off = Color3.fromRGB(36, 40, 52),
-    Green = Color3.fromRGB(120, 240, 175),
-    Amber = Color3.fromRGB(245, 195, 105),
-}
-
-local function formatNum(n)
-    if n >= 1e9 then return string.format("%.2fB", n / 1e9)
-    elseif n >= 1e6 then return string.format("%.2fM", n / 1e6)
-    elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end
-    return tostring(math.floor(n))
-end
-
-local function Tween(inst, info, props)
-    local tw = TweenService:Create(inst, info, props)
-    tw:Play()
-    return tw
-end
-
-local T_SNAP = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local T_SMOOTH = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-
-local function Round(inst, r)
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, r)
-    c.Parent = inst
-    return c
-end
-
-local function SpecularRim(inst, thick, topTrans, botTrans)
-    local s = Instance.new("UIStroke")
-    s.Thickness = thick or 1.25
-    s.Color = Glass.White
-    s.Transparency = 0
-    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-    s.Parent = inst
-
-    local g = Instance.new("UIGradient")
-    g.Rotation = 90
-    g.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(170, 180, 200)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(95, 102, 120)),
-    })
-    g.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, topTrans or 0.22),
-        NumberSequenceKeypoint.new(0.5, 0.58),
-        NumberSequenceKeypoint.new(1, botTrans or 0.38),
-    })
-    g.Parent = s
-    return s
-end
-
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AqumaeDLC_Gui"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.DisplayOrder = 999
-ScreenGui.Parent = PlayerGui
-App.Janitor:Add(ScreenGui)
-
-local RootOverlay = Instance.new("Frame")
-RootOverlay.Name = "AqumaeMainDock"
-RootOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
-RootOverlay.Position = UDim2.new(0.5, 0, 0.5, 0)
-RootOverlay.Size = UDim2.new(0, 424, 0, 456)
-RootOverlay.BackgroundTransparency = 1
-RootOverlay.ZIndex = 5
-RootOverlay.Parent = ScreenGui
-
-local PillHeader = Instance.new("Frame")
-PillHeader.Name = "BrandPill"
-PillHeader.AnchorPoint = Vector2.new(0.5, 0)
-PillHeader.Position = UDim2.new(0.5, 0, 0, 0)
-PillHeader.Size = UDim2.new(0, 236, 0, 40)
-PillHeader.BackgroundColor3 = Glass.Base
-PillHeader.BackgroundTransparency = 0.12
-PillHeader.ZIndex = 6
-PillHeader.Parent = RootOverlay
-Round(PillHeader, 20)
-SpecularRim(PillHeader, 1.35, 0.16, 0.35)
-
-local BrandTitle = Instance.new("TextLabel")
-BrandTitle.Size = UDim2.new(0.58, 0, 1, 0)
-BrandTitle.Position = UDim2.new(0, 16, 0, 0)
-BrandTitle.BackgroundTransparency = 1
-BrandTitle.Text = "aqumae dlc"
-BrandTitle.TextColor3 = Glass.White
-BrandTitle.Font = Enum.Font.GothamBold
-BrandTitle.TextSize = 15
-BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
-BrandTitle.ZIndex = 8
-BrandTitle.Parent = PillHeader
-
-local StatusDot = Instance.new("Frame")
-StatusDot.AnchorPoint = Vector2.new(0, 0.5)
-StatusDot.Position = UDim2.new(1, -80, 0.5, 0)
-StatusDot.Size = UDim2.new(0, 7, 0, 7)
-StatusDot.BackgroundColor3 = Glass.Dim
-StatusDot.ZIndex = 8
-StatusDot.Parent = PillHeader
-Round(StatusDot, 4)
-
-local StatusLbl = Instance.new("TextLabel")
-StatusLbl.Size = UDim2.new(0, 66, 1, 0)
-StatusLbl.Position = UDim2.new(1, -69, 0, 0)
-StatusLbl.BackgroundTransparency = 1
-StatusLbl.Text = "IDLE"
-StatusLbl.TextColor3 = Glass.Silver
-StatusLbl.Font = Enum.Font.GothamBold
-StatusLbl.TextSize = 10
-StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
-StatusLbl.ZIndex = 8
-StatusLbl.Parent = PillHeader
-
-local GlassIsland = Instance.new("Frame")
-GlassIsland.Name = "GlassControlIsland"
-GlassIsland.Position = UDim2.new(0, 0, 0, 50)
-GlassIsland.Size = UDim2.new(1, 0, 1, -50)
-GlassIsland.BackgroundColor3 = Glass.Base
-GlassIsland.BackgroundTransparency = tonumber(App.Config.BgOpacity) or 0.16
-GlassIsland.ClipsDescendants = true
-GlassIsland.ZIndex = 6
-GlassIsland.Parent = RootOverlay
-Round(GlassIsland, 22)
-SpecularRim(GlassIsland, 1.45, 0.14, 0.34)
-
--- ---------------------------------------------------------------------------
--- ANIMATED LIVE-GIF BACKGROUND LAYER (внутри GlassIsland, под кнопками)
--- ---------------------------------------------------------------------------
-local BgCanvas = Instance.new("Frame")
-BgCanvas.Name = "AnimatedGifCanvas"
-BgCanvas.Size = UDim2.new(1, 0, 1, 0)
-BgCanvas.BackgroundTransparency = 1
-BgCanvas.ClipsDescendants = true
-BgCanvas.ZIndex = 6
-BgCanvas.Parent = GlassIsland
-Round(BgCanvas, 22)
-
--- Необязательный слой для пользовательского VideoFrame / Image ID
-local CustomImgBg = Instance.new("ImageLabel")
-CustomImgBg.Name = "CustomBgImage"
-CustomImgBg.Size = UDim2.new(1, 0, 1, 0)
-CustomImgBg.BackgroundTransparency = 1
-CustomImgBg.Image = ""
-CustomImgBg.ImageTransparency = 0.45
-CustomImgBg.ScaleType = Enum.ScaleType.Crop
-CustomImgBg.Visible = false
-CustomImgBg.ZIndex = 6
-CustomImgBg.Parent = BgCanvas
-
-local CustomVideoBg = nil
-pcall(function()
-    local vf = Instance.new("VideoFrame")
-    vf.Name = "CustomBgVideo"
-    vf.Size = UDim2.new(1, 0, 1, 0)
-    vf.BackgroundTransparency = 1
-    vf.Looped = true
-    vf.Volume = 0
-    vf.Visible = false
-    vf.ZIndex = 6
-    vf.Parent = BgCanvas
-    CustomVideoBg = vf
+-- Цикл Auto Buffs & Auto Dispensers
+App.Janitor:Spawn(function()
+    while App.Alive() do
+        pcall(function()
+            if App.Config.AutoWealthClock then
+                Remotes.Fire("ToyEvent", 60, "Toy_WealthClock", "Wealth Clock")
+            end
+            if App.Config.AutoHoneyDisp then
+                Remotes.Fire("ToyEvent", 65, "Toy_HoneyDisp", "Honey Dispenser")
+            end
+            if App.Config.AutoBlueDisp then
+                Remotes.Fire("ToyEvent", 65, "Toy_BlueDisp", "Blueberry Dispenser")
+            end
+            if App.Config.AutoRedDisp then
+                Remotes.Fire("ToyEvent", 65, "Toy_RedDisp", "Strawberry Dispenser")
+            end
+            if App.Config.AutoTreatDisp then
+                Remotes.Fire("ToyEvent", 65, "Toy_TreatDisp", "Treat Dispenser")
+            end
+            if App.Config.AutoGlueDisp then
+                Remotes.Fire("ToyEvent", 90, "Toy_GlueDisp", "Glue Dispenser")
+            end
+            if Farm.State == "Collect" then
+                if App.Config.AutoGumdrops then
+                    Remotes.Fire("PlayerActivesCommand", 3.2, "Buff_Gumdrops", { Name = "Gumdrops" })
+                end
+                if App.Config.AutoStinger then
+                    Remotes.Fire("PlayerActivesCommand", 32, "Buff_Stinger", { Name = "Stinger" })
+                end
+                if App.Config.AutoGlitter then
+                    Remotes.Fire("PlayerActivesCommand", 905, "Buff_Glitter", { Name = "Glitter" })
+                end
+                if App.Config.AutoCloudVial then
+                    Remotes.Fire("PlayerActivesCommand", 185, "Buff_Cloud", { Name = "Cloud Vial" })
+                end
+            end
+        end)
+        task.wait(1.0)
+    end
 end)
 
--- 3 плавных переливающихся «живых» неоновых орба (эффект анимированного GIF)
-local Orbs = {}
-local orbDefs = {
-    { size = 260, x = 0.18, y = 0.22, sx = 0.55, sy = 0.40, ph = 0.0 },
-    { size = 290, x = 0.82, y = 0.72, sx = 0.45, sy = 0.60, ph = 2.1 },
-    { size = 220, x = 0.50, y = 0.45, sx = 0.70, sy = 0.50, ph = 4.2 },
-}
-for i, d in ipairs(orbDefs) do
-    local orb = Instance.new("Frame")
-    orb.AnchorPoint = Vector2.new(0.5, 0.5)
-    orb.Size = UDim2.new(0, d.size, 0, d.size)
-    orb.Position = UDim2.new(d.x, 0, d.y, 0)
-    orb.BackgroundTransparency = 0.62
-    orb.BorderSizePixel = 0
-    orb.ZIndex = 6
-    orb.Parent = BgCanvas
-    Round(orb, math.floor(d.size * 0.5))
+-- // -------------------------------------------------------------------------
+-- // 5. FULL LIQUID GLASS REMODEL UI (ISOLATED SCOPE)
+-- // -------------------------------------------------------------------------
+do
+    for _, g in ipairs(PlayerGui:GetChildren()) do
+        if g.Name == "AqumaeDLC_Gui" then pcall(function() g:Destroy() end) end
+    end
 
-    local og = Instance.new("UIGradient")
-    og.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0.15),
-        NumberSequenceKeypoint.new(0.6, 0.65),
-        NumberSequenceKeypoint.new(1, 1),
-    })
-    og.Parent = orb
-    Orbs[i] = { frame = orb, grad = og, def = d }
-end
-
--- 16 плавающих частиц / лепестков / звёзд
-local Particles = {}
-for i = 1, 16 do
-    local sz = math.random(3, 6)
-    local p = Instance.new("Frame")
-    p.Size = UDim2.new(0, sz, 0, sz)
-    p.Position = UDim2.new(math.random(), 0, math.random(), 0)
-    p.BackgroundTransparency = 0.35
-    p.BorderSizePixel = 0
-    p.ZIndex = 6
-    p.Parent = BgCanvas
-    Round(p, sz)
-    Particles[i] = {
-        frame = p,
-        x = math.random(),
-        y = math.random(),
-        vy = 0.04 + math.random() * 0.08,
-        vx = (math.random() - 0.5) * 0.03,
-        ph = math.random() * 6.28,
+    local THEMES = {
+        Aurora = {
+            c1 = Color3.fromRGB(0, 225, 210),
+            c2 = Color3.fromRGB(95, 70, 255),
+            c3 = Color3.fromRGB(20, 145, 255),
+            accent = Color3.fromRGB(70, 235, 225),
+            particle = Color3.fromRGB(185, 255, 250),
+            dir = -1,
+        },
+        Sakura = {
+            c1 = Color3.fromRGB(255, 95, 175),
+            c2 = Color3.fromRGB(150, 50, 230),
+            c3 = Color3.fromRGB(255, 155, 210),
+            accent = Color3.fromRGB(255, 145, 200),
+            particle = Color3.fromRGB(255, 205, 230),
+            dir = 1,
+        },
+        Cyber = {
+            c1 = Color3.fromRGB(0, 230, 255),
+            c2 = Color3.fromRGB(255, 35, 145),
+            c3 = Color3.fromRGB(55, 100, 255),
+            accent = Color3.fromRGB(65, 225, 255),
+            particle = Color3.fromRGB(145, 245, 255),
+            dir = -1,
+        },
+        Abyss = {
+            c1 = Color3.fromRGB(135, 95, 255),
+            c2 = Color3.fromRGB(45, 55, 165),
+            c3 = Color3.fromRGB(205, 115, 255),
+            accent = Color3.fromRGB(175, 145, 255),
+            particle = Color3.fromRGB(220, 210, 255),
+            dir = -1,
+        },
+        Crimson = {
+            c1 = Color3.fromRGB(255, 55, 95),
+            c2 = Color3.fromRGB(165, 25, 65),
+            c3 = Color3.fromRGB(255, 125, 65),
+            accent = Color3.fromRGB(255, 95, 120),
+            particle = Color3.fromRGB(255, 185, 195),
+            dir = -1,
+        },
     }
-end
 
--- Тёмная дымка поверх GIF-слоя, чтобы текст всегда был кристально чётким
-local DarkScrim = Instance.new("Frame")
-DarkScrim.Size = UDim2.new(1, 0, 1, 0)
-DarkScrim.BackgroundColor3 = Glass.Base
-DarkScrim.BackgroundTransparency = 0.36
-DarkScrim.BorderSizePixel = 0
-DarkScrim.ZIndex = 7
-DarkScrim.Parent = BgCanvas
+    local Glass = {
+        Base = Color3.fromRGB(9, 10, 15),
+        Panel = Color3.fromRGB(14, 16, 24),
+        Card = Color3.fromRGB(19, 22, 32),
+        Hover = Color3.fromRGB(28, 33, 48),
+        White = Color3.fromRGB(246, 248, 252),
+        Silver = Color3.fromRGB(185, 194, 212),
+        Dim = Color3.fromRGB(122, 132, 150),
+        Off = Color3.fromRGB(36, 41, 56),
+        Green = Color3.fromRGB(100, 240, 170),
+        Amber = Color3.fromRGB(248, 195, 100),
+    }
 
-local function getTheme()
-    return THEMES[App.Config.BgTheme] or THEMES.Aurora
-end
+    local UI = {
+        AccentUpdaters = {},
+        SyncCallbacks = {},
+        ActiveSlider = nil,
+        MenuOpen = true,
+        MenuTween = nil,
+    }
 
-local ActiveAccentElements = {}
-
-local function ApplyThemeVisuals()
-    local th = getTheme()
-    Orbs[1].frame.BackgroundColor3 = th.c1
-    Orbs[2].frame.BackgroundColor3 = th.c2
-    Orbs[3].frame.BackgroundColor3 = th.c3
-    for _, pt in ipairs(Particles) do
-        pt.frame.BackgroundColor3 = th.particle
+    local function formatNum(n)
+        if n >= 1e12 then return string.format("%.2fT", n / 1e12)
+        elseif n >= 1e9 then return string.format("%.2fB", n / 1e9)
+        elseif n >= 1e6 then return string.format("%.2fM", n / 1e6)
+        elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end
+        return tostring(math.floor(n))
     end
-    for _, fn in ipairs(ActiveAccentElements) do
-        pcall(fn, th.accent)
+
+    local function formatTime(sec)
+        sec = math.max(0, math.floor(sec))
+        local h = math.floor(sec / 3600)
+        local m = math.floor((sec % 3600) / 60)
+        local s = sec % 60
+        return string.format("%02d:%02d:%02d", h, m, s)
     end
-end
 
-local function ApplyCustomBg(rawId)
-    rawId = tostring(rawId or ""):gsub("%s+", "")
-    App.Config.CustomBgId = rawId
-    if rawId == "" then
-        CustomImgBg.Visible = false
-        if CustomVideoBg then CustomVideoBg.Visible = false; CustomVideoBg.Playing = false end
-        return
+    local function getTheme()
+        return THEMES[App.Config.BgTheme] or THEMES.Aurora
     end
-    local asset = rawId
-    if tonumber(rawId) then
-        asset = "rbxassetid://" .. rawId
+
+    local function Tween(inst, info, props)
+        local tw = TweenService:Create(inst, info, props)
+        tw:Play()
+        return tw
     end
-    if CustomVideoBg and (string.find(rawId, "video:", 1, true) or string.find(rawId, ".webm", 1, true)) then
-        local clean = rawId:gsub("^video:", "")
-        if tonumber(clean) then clean = "rbxassetid://" .. clean end
-        CustomImgBg.Visible = false
-        CustomVideoBg.Video = clean
-        CustomVideoBg.Visible = true
-        CustomVideoBg.Playing = true
-    else
-        if CustomVideoBg then CustomVideoBg.Visible = false; CustomVideoBg.Playing = false end
-        CustomImgBg.Image = asset
-        CustomImgBg.Visible = true
+
+    local T_SNAP = TweenInfo.new(0.15, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+    local T_SMOOTH = TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+
+    local function Round(inst, r)
+        local c = Instance.new("UICorner")
+        c.CornerRadius = UDim.new(0, r)
+        c.Parent = inst
+        return c
     end
-end
 
--- ---------------------------------------------------------------------------
--- POLLEN BAR & TABS
--- ---------------------------------------------------------------------------
-local PollenArea = Instance.new("Frame")
-PollenArea.Position = UDim2.new(0, 18, 1, -46)
-PollenArea.Size = UDim2.new(1, -36, 0, 32)
-PollenArea.BackgroundTransparency = 1
-PollenArea.ZIndex = 8
-PollenArea.Parent = GlassIsland
+    local function SpecularRim(inst, thick, topTrans, botTrans)
+        local s = Instance.new("UIStroke")
+        s.Thickness = thick or 1.2
+        s.Color = Glass.White
+        s.Transparency = 0
+        s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+        s.Parent = inst
 
-local PollenCaption = Instance.new("TextLabel")
-PollenCaption.Size = UDim2.new(0.35, 0, 0, 13)
-PollenCaption.BackgroundTransparency = 1
-PollenCaption.Text = "POLLEN"
-PollenCaption.TextColor3 = Glass.Silver
-PollenCaption.Font = Enum.Font.GothamBold
-PollenCaption.TextSize = 10
-PollenCaption.TextXAlignment = Enum.TextXAlignment.Left
-PollenCaption.ZIndex = 9
-PollenCaption.Parent = PollenArea
+        local g = Instance.new("UIGradient")
+        g.Rotation = 90
+        g.Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(165, 178, 202)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(92, 100, 120)),
+        })
+        g.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, topTrans or 0.22),
+            NumberSequenceKeypoint.new(0.5, 0.58),
+            NumberSequenceKeypoint.new(1, botTrans or 0.36),
+        })
+        g.Parent = s
+        return s
+    end
 
-local PollenPctLbl = Instance.new("TextLabel")
-PollenPctLbl.Size = UDim2.new(0.65, 0, 0, 13)
-PollenPctLbl.Position = UDim2.new(0.35, 0, 0, 0)
-PollenPctLbl.BackgroundTransparency = 1
-PollenPctLbl.Text = "0 / 0  •  0%"
-PollenPctLbl.TextColor3 = Glass.White
-PollenPctLbl.Font = Enum.Font.GothamBold
-PollenPctLbl.TextSize = 10
-PollenPctLbl.TextXAlignment = Enum.TextXAlignment.Right
-PollenPctLbl.ZIndex = 9
-PollenPctLbl.Parent = PollenArea
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "AqumaeDLC_Gui"
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.IgnoreGuiInset = true
+    ScreenGui.DisplayOrder = 999
+    ScreenGui.Parent = PlayerGui
+    App.Janitor:Add(ScreenGui)
 
-local PollenTrack = Instance.new("Frame")
-PollenTrack.Position = UDim2.new(0, 0, 0, 18)
-PollenTrack.Size = UDim2.new(1, 0, 0, 7)
-PollenTrack.BackgroundColor3 = Glass.Row
-PollenTrack.BackgroundTransparency = 0.15
-PollenTrack.ZIndex = 9
-PollenTrack.Parent = PollenArea
-Round(PollenTrack, 4)
-SpecularRim(PollenTrack, 1, 0.45, 0.65)
+    local MainWindow = Instance.new("Frame")
+    MainWindow.Name = "AqumaeWindow"
+    MainWindow.AnchorPoint = Vector2.new(0.5, 0.5)
+    MainWindow.Position = UDim2.new(0.5, 0, 0.5, 0)
+    MainWindow.Size = UDim2.new(0, 568, 0, 414)
+    MainWindow.BackgroundColor3 = Glass.Base
+    MainWindow.BackgroundTransparency = tonumber(App.Config.BgOpacity) or 0.14
+    MainWindow.ClipsDescendants = true
+    MainWindow.ZIndex = 5
+    MainWindow.Parent = ScreenGui
+    Round(MainWindow, 20)
+    SpecularRim(MainWindow, 1.5, 0.14, 0.32)
 
-local PollenFill = Instance.new("Frame")
-PollenFill.Size = UDim2.new(0, 0, 1, 0)
-PollenFill.BackgroundColor3 = getTheme().accent
-PollenFill.ZIndex = 10
-PollenFill.Parent = PollenTrack
-Round(PollenFill, 4)
-table.insert(ActiveAccentElements, function(acc) PollenFill.BackgroundColor3 = acc end)
+    -- // LIVE ANIMATED GIF CANVAS
+    local BgCanvas = Instance.new("Frame")
+    BgCanvas.Size = UDim2.new(1, 0, 1, 0)
+    BgCanvas.BackgroundTransparency = 1
+    BgCanvas.ClipsDescendants = true
+    BgCanvas.ZIndex = 5
+    BgCanvas.Parent = MainWindow
+    Round(BgCanvas, 20)
 
-local TabBar = Instance.new("Frame")
-TabBar.Position = UDim2.new(0, 18, 0, 16)
-TabBar.Size = UDim2.new(1, -36, 0, 32)
-TabBar.BackgroundTransparency = 1
-TabBar.ZIndex = 8
-TabBar.Parent = GlassIsland
+    local CustomImgBg = Instance.new("ImageLabel")
+    CustomImgBg.Size = UDim2.new(1, 0, 1, 0)
+    CustomImgBg.BackgroundTransparency = 1
+    CustomImgBg.ImageTransparency = 0.42
+    CustomImgBg.ScaleType = Enum.ScaleType.Crop
+    CustomImgBg.Visible = false
+    CustomImgBg.ZIndex = 5
+    CustomImgBg.Parent = BgCanvas
 
-local TabLay = Instance.new("UIListLayout")
-TabLay.FillDirection = Enum.FillDirection.Horizontal
-TabLay.Padding = UDim.new(0, 8)
-TabLay.Parent = TabBar
-
-local ScrollArea = Instance.new("ScrollingFrame")
-ScrollArea.Position = UDim2.new(0, 18, 0, 56)
-ScrollArea.Size = UDim2.new(1, -36, 1, -110)
-ScrollArea.BackgroundTransparency = 1
-ScrollArea.BorderSizePixel = 0
-ScrollArea.ScrollBarThickness = 2
-ScrollArea.ScrollBarImageColor3 = Glass.Silver
-ScrollArea.CanvasSize = UDim2.new(0, 0, 0, 0)
-ScrollArea.AutomaticCanvasSize = Enum.AutomaticSize.Y
-ScrollArea.ZIndex = 8
-ScrollArea.Parent = GlassIsland
-
-local Pages, TabBtns = {}, {}
-
-local function CreatePage(name)
-    local holder = Instance.new("Frame")
-    holder.Name = name
-    holder.Size = UDim2.new(1, 0, 0, 0)
-    holder.AutomaticSize = Enum.AutomaticSize.Y
-    holder.BackgroundTransparency = 1
-    holder.Visible = false
-    holder.ZIndex = 8
-    holder.Parent = ScrollArea
-
-    local lay = Instance.new("UIListLayout")
-    lay.Padding = UDim.new(0, 8)
-    lay.Parent = holder
-    Pages[name] = holder
-
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1 / 3, -6, 1, 0)
-    btn.BackgroundColor3 = Glass.Row
-    btn.BackgroundTransparency = 0.35
-    btn.Text = name
-    btn.TextColor3 = Glass.Dim
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 11
-    btn.ZIndex = 9
-    btn.Parent = TabBar
-    Round(btn, 11)
-    local st = SpecularRim(btn, 1.1, 0.55, 0.78)
-    TabBtns[name] = { btn = btn, stroke = st }
-
-    btn.MouseEnter:Connect(function()
-        if not Pages[name].Visible then
-            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.22 })
-        end
-    end)
-    btn.MouseLeave:Connect(function()
-        if not Pages[name].Visible then
-            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Row, BackgroundTransparency = 0.35 })
-        end
+    local CustomVideoBg = nil
+    pcall(function()
+        local vf = Instance.new("VideoFrame")
+        vf.Size = UDim2.new(1, 0, 1, 0)
+        vf.BackgroundTransparency = 1
+        vf.Looped = true
+        vf.Volume = 0
+        vf.Visible = false
+        vf.ZIndex = 5
+        vf.Parent = BgCanvas
+        CustomVideoBg = vf
     end)
 
-    btn.MouseButton1Click:Connect(function()
+    local Orbs = {}
+    local orbDefs = {
+        { size = 320, x = 0.15, y = 0.20, sx = 0.52, sy = 0.38, ph = 0.0 },
+        { size = 350, x = 0.85, y = 0.78, sx = 0.42, sy = 0.56, ph = 2.1 },
+        { size = 260, x = 0.52, y = 0.45, sx = 0.68, sy = 0.48, ph = 4.2 },
+    }
+    for i, d in ipairs(orbDefs) do
+        local orb = Instance.new("Frame")
+        orb.AnchorPoint = Vector2.new(0.5, 0.5)
+        orb.Size = UDim2.new(0, d.size, 0, d.size)
+        orb.Position = UDim2.new(d.x, 0, d.y, 0)
+        orb.BackgroundTransparency = 0.48
+        orb.BorderSizePixel = 0
+        orb.ZIndex = 5
+        orb.Parent = BgCanvas
+        Round(orb, math.floor(d.size * 0.5))
+
+        local og = Instance.new("UIGradient")
+        og.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.10),
+            NumberSequenceKeypoint.new(0.55, 0.55),
+            NumberSequenceKeypoint.new(1, 1),
+        })
+        og.Parent = orb
+        Orbs[i] = { frame = orb, grad = og, def = d }
+    end
+
+    local Particles = {}
+    for i = 1, 22 do
+        local sz = math.random(3, 6)
+        local p = Instance.new("Frame")
+        p.Size = UDim2.new(0, sz, 0, sz)
+        p.Position = UDim2.new(math.random(), 0, math.random(), 0)
+        p.BackgroundTransparency = 0.25
+        p.BorderSizePixel = 0
+        p.ZIndex = 5
+        p.Parent = BgCanvas
+        Round(p, sz)
+        Particles[i] = {
+            frame = p,
+            x = math.random(),
+            y = math.random(),
+            vy = 0.04 + math.random() * 0.09,
+            vx = (math.random() - 0.5) * 0.03,
+            ph = math.random() * 6.28,
+        }
+    end
+
+    local DarkScrim = Instance.new("Frame")
+    DarkScrim.Size = UDim2.new(1, 0, 1, 0)
+    DarkScrim.BackgroundColor3 = Glass.Base
+    DarkScrim.BackgroundTransparency = math.clamp((tonumber(App.Config.BgOpacity) or 0.14) + 0.28, 0.24, 0.72)
+    DarkScrim.BorderSizePixel = 0
+    DarkScrim.ZIndex = 6
+    DarkScrim.Parent = BgCanvas
+
+    local function ApplyOpacity(val)
+        val = math.clamp(tonumber(val) or 0.14, 0.04, 0.42)
+        MainWindow.BackgroundTransparency = val
+        DarkScrim.BackgroundTransparency = math.clamp(val + 0.28, 0.24, 0.72)
+    end
+
+    local function ApplyThemeVisuals()
+        local th = getTheme()
+        Orbs[1].frame.BackgroundColor3 = th.c1
+        Orbs[2].frame.BackgroundColor3 = th.c2
+        Orbs[3].frame.BackgroundColor3 = th.c3
+        for _, pt in ipairs(Particles) do
+            pt.frame.BackgroundColor3 = th.particle
+        end
+        for _, fn in ipairs(UI.AccentUpdaters) do
+            pcall(fn, th.accent)
+        end
+    end
+
+    local function ApplyCustomBg(rawId)
+        rawId = tostring(rawId or ""):gsub("%s+", "")
+        App.Config.CustomBgId = rawId
+        if rawId == "" then
+            CustomImgBg.Visible = false
+            if CustomVideoBg then CustomVideoBg.Visible = false; CustomVideoBg.Playing = false end
+            return
+        end
+        local asset = tonumber(rawId) and ("rbxassetid://" .. rawId) or rawId
+        if CustomVideoBg and (string.find(rawId, "video:", 1, true) or string.find(rawId, ".webm", 1, true)) then
+            local clean = rawId:gsub("^video:", "")
+            if tonumber(clean) then clean = "rbxassetid://" .. clean end
+            CustomImgBg.Visible = false
+            CustomVideoBg.Video = clean
+            CustomVideoBg.Visible = true
+            CustomVideoBg.Playing = true
+        else
+            if CustomVideoBg then CustomVideoBg.Visible = false; CustomVideoBg.Playing = false end
+            CustomImgBg.Image = asset
+            CustomImgBg.Visible = true
+        end
+    end
+
+    -- // TOP DRAG HEADER BAR
+    local TopBar = Instance.new("Frame")
+    TopBar.Size = UDim2.new(1, 0, 0, 44)
+    TopBar.BackgroundColor3 = Glass.Panel
+    TopBar.BackgroundTransparency = 0.35
+    TopBar.BorderSizePixel = 0
+    TopBar.ZIndex = 8
+    TopBar.Parent = MainWindow
+
+    local TopDivider = Instance.new("Frame")
+    TopDivider.Position = UDim2.new(0, 0, 1, -1)
+    TopDivider.Size = UDim2.new(1, 0, 0, 1)
+    TopDivider.BackgroundColor3 = Glass.White
+    TopDivider.BackgroundTransparency = 0.86
+    TopDivider.BorderSizePixel = 0
+    TopDivider.ZIndex = 9
+    TopDivider.Parent = TopBar
+
+    local BrandTitle = Instance.new("TextLabel")
+    BrandTitle.Position = UDim2.new(0, 18, 0, 0)
+    BrandTitle.Size = UDim2.new(0, 110, 1, 0)
+    BrandTitle.BackgroundTransparency = 1
+    BrandTitle.Text = "aqumae dlc"
+    BrandTitle.TextColor3 = Glass.White
+    BrandTitle.Font = Enum.Font.GothamBold
+    BrandTitle.TextSize = 15
+    BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
+    BrandTitle.ZIndex = 9
+    BrandTitle.Parent = TopBar
+
+    local VerBadge = Instance.new("TextLabel")
+    VerBadge.Position = UDim2.new(0, 108, 0.5, -9)
+    VerBadge.Size = UDim2.new(0, 34, 0, 18)
+    VerBadge.BackgroundColor3 = getTheme().accent
+    VerBadge.BackgroundTransparency = 0.80
+    VerBadge.Text = "v2.1"
+    VerBadge.TextColor3 = getTheme().accent
+    VerBadge.Font = Enum.Font.GothamBold
+    VerBadge.TextSize = 10
+    VerBadge.ZIndex = 9
+    VerBadge.Parent = TopBar
+    Round(VerBadge, 6)
+    table.insert(UI.AccentUpdaters, function(acc)
+        VerBadge.BackgroundColor3 = acc
+        VerBadge.TextColor3 = acc
+    end)
+
+    local StatusPill = Instance.new("Frame")
+    StatusPill.AnchorPoint = Vector2.new(0, 0.5)
+    StatusPill.Position = UDim2.new(0, 152, 0.5, 0)
+    StatusPill.Size = UDim2.new(0, 112, 0, 24)
+    StatusPill.BackgroundColor3 = Glass.Card
+    StatusPill.BackgroundTransparency = 0.25
+    StatusPill.ZIndex = 9
+    StatusPill.Parent = TopBar
+    Round(StatusPill, 12)
+    SpecularRim(StatusPill, 1, 0.45, 0.70)
+
+    local StatusDot = Instance.new("Frame")
+    StatusDot.AnchorPoint = Vector2.new(0, 0.5)
+    StatusDot.Position = UDim2.new(0, 10, 0.5, 0)
+    StatusDot.Size = UDim2.new(0, 7, 0, 7)
+    StatusDot.BackgroundColor3 = Glass.Dim
+    StatusDot.ZIndex = 10
+    StatusDot.Parent = StatusPill
+    Round(StatusDot, 4)
+
+    local StatusLbl = Instance.new("TextLabel")
+    StatusLbl.Position = UDim2.new(0, 23, 0, 0)
+    StatusLbl.Size = UDim2.new(1, -26, 1, 0)
+    StatusLbl.BackgroundTransparency = 1
+    StatusLbl.Text = "IDLE"
+    StatusLbl.TextColor3 = Glass.White
+    StatusLbl.Font = Enum.Font.GothamBold
+    StatusLbl.TextSize = 10
+    StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    StatusLbl.ZIndex = 10
+    StatusLbl.Parent = StatusPill
+
+    local HintLbl = Instance.new("TextLabel")
+    HintLbl.AnchorPoint = Vector2.new(1, 0.5)
+    HintLbl.Position = UDim2.new(1, -46, 0.5, 0)
+    HintLbl.Size = UDim2.new(0, 110, 0, 20)
+    HintLbl.BackgroundTransparency = 1
+    HintLbl.Text = "RShift • Hide"
+    HintLbl.TextColor3 = Glass.Dim
+    HintLbl.Font = Enum.Font.GothamMedium
+    HintLbl.TextSize = 10
+    HintLbl.TextXAlignment = Enum.TextXAlignment.Right
+    HintLbl.ZIndex = 9
+    HintLbl.Parent = TopBar
+
+    local HideBtn = Instance.new("TextButton")
+    HideBtn.AnchorPoint = Vector2.new(1, 0.5)
+    HideBtn.Position = UDim2.new(1, -12, 0.5, 0)
+    HideBtn.Size = UDim2.new(0, 24, 0, 24)
+    HideBtn.BackgroundColor3 = Glass.Card
+    HideBtn.BackgroundTransparency = 0.25
+    HideBtn.Text = "–"
+    HideBtn.TextColor3 = Glass.Silver
+    HideBtn.Font = Enum.Font.GothamBold
+    HideBtn.TextSize = 14
+    HideBtn.ZIndex = 9
+    HideBtn.Parent = TopBar
+    Round(HideBtn, 8)
+    SpecularRim(HideBtn, 1, 0.50, 0.72)
+
+    -- // LEFT SIDEBAR
+    local Sidebar = Instance.new("Frame")
+    Sidebar.Position = UDim2.new(0, 0, 0, 44)
+    Sidebar.Size = UDim2.new(0, 146, 1, -90)
+    Sidebar.BackgroundColor3 = Glass.Panel
+    Sidebar.BackgroundTransparency = 0.42
+    Sidebar.BorderSizePixel = 0
+    Sidebar.ZIndex = 8
+    Sidebar.Parent = MainWindow
+
+    local SideDivider = Instance.new("Frame")
+    SideDivider.Position = UDim2.new(1, -1, 0, 0)
+    SideDivider.Size = UDim2.new(0, 1, 1, 0)
+    SideDivider.BackgroundColor3 = Glass.White
+    SideDivider.BackgroundTransparency = 0.88
+    SideDivider.BorderSizePixel = 0
+    SideDivider.ZIndex = 9
+    SideDivider.Parent = Sidebar
+
+    local NavList = Instance.new("Frame")
+    NavList.Position = UDim2.new(0, 10, 0, 12)
+    NavList.Size = UDim2.new(1, -20, 0, 200)
+    NavList.BackgroundTransparency = 1
+    NavList.ZIndex = 9
+    NavList.Parent = Sidebar
+
+    local NavLay = Instance.new("UIListLayout")
+    NavLay.Padding = UDim.new(0, 6)
+    NavLay.Parent = NavList
+
+    local StatsCard = Instance.new("Frame")
+    StatsCard.AnchorPoint = Vector2.new(0, 1)
+    StatsCard.Position = UDim2.new(0, 10, 1, -10)
+    StatsCard.Size = UDim2.new(1, -20, 0, 82)
+    StatsCard.BackgroundColor3 = Glass.Card
+    StatsCard.BackgroundTransparency = 0.28
+    StatsCard.ZIndex = 9
+    StatsCard.Parent = Sidebar
+    Round(StatsCard, 12)
+    SpecularRim(StatsCard, 1, 0.48, 0.72)
+
+    local StatsTitle = Instance.new("TextLabel")
+    StatsTitle.Position = UDim2.new(0, 10, 0, 7)
+    StatsTitle.Size = UDim2.new(1, -20, 0, 12)
+    StatsTitle.BackgroundTransparency = 1
+    StatsTitle.Text = "SESSION"
+    StatsTitle.TextColor3 = Glass.Dim
+    StatsTitle.Font = Enum.Font.GothamBold
+    StatsTitle.TextSize = 9
+    StatsTitle.TextXAlignment = Enum.TextXAlignment.Left
+    StatsTitle.ZIndex = 10
+    StatsTitle.Parent = StatsCard
+
+    local SessionHoneyLbl = Instance.new("TextLabel")
+    SessionHoneyLbl.Position = UDim2.new(0, 10, 0, 22)
+    SessionHoneyLbl.Size = UDim2.new(1, -20, 0, 16)
+    SessionHoneyLbl.BackgroundTransparency = 1
+    SessionHoneyLbl.Text = "+0 Honey"
+    SessionHoneyLbl.TextColor3 = Glass.White
+    SessionHoneyLbl.Font = Enum.Font.GothamBold
+    SessionHoneyLbl.TextSize = 11
+    SessionHoneyLbl.TextXAlignment = Enum.TextXAlignment.Left
+    SessionHoneyLbl.ZIndex = 10
+    SessionHoneyLbl.Parent = StatsCard
+
+    local SessionRateLbl = Instance.new("TextLabel")
+    SessionRateLbl.Position = UDim2.new(0, 10, 0, 40)
+    SessionRateLbl.Size = UDim2.new(1, -20, 0, 14)
+    SessionRateLbl.BackgroundTransparency = 1
+    SessionRateLbl.Text = "0 / hr"
+    SessionRateLbl.TextColor3 = getTheme().accent
+    SessionRateLbl.Font = Enum.Font.GothamMedium
+    SessionRateLbl.TextSize = 10
+    SessionRateLbl.TextXAlignment = Enum.TextXAlignment.Left
+    SessionRateLbl.ZIndex = 10
+    SessionRateLbl.Parent = StatsCard
+    table.insert(UI.AccentUpdaters, function(acc) SessionRateLbl.TextColor3 = acc end)
+
+    local SessionTimeLbl = Instance.new("TextLabel")
+    SessionTimeLbl.Position = UDim2.new(0, 10, 0, 58)
+    SessionTimeLbl.Size = UDim2.new(1, -20, 0, 14)
+    SessionTimeLbl.BackgroundTransparency = 1
+    SessionTimeLbl.Text = "00:00:00"
+    SessionTimeLbl.TextColor3 = Glass.Dim
+    SessionTimeLbl.Font = Enum.Font.GothamMedium
+    SessionTimeLbl.TextSize = 10
+    SessionTimeLbl.TextXAlignment = Enum.TextXAlignment.Left
+    SessionTimeLbl.ZIndex = 10
+    SessionTimeLbl.Parent = StatsCard
+
+    -- // RIGHT CONTENT SCROLL AREA
+    local ScrollArea = Instance.new("ScrollingFrame")
+    ScrollArea.Position = UDim2.new(0, 152, 0, 50)
+    ScrollArea.Size = UDim2.new(1, -158, 1, -102)
+    ScrollArea.BackgroundTransparency = 1
+    ScrollArea.BorderSizePixel = 0
+    ScrollArea.ScrollBarThickness = 3
+    ScrollArea.ScrollBarImageColor3 = Glass.Silver
+    ScrollArea.ScrollBarImageTransparency = 0.45
+    ScrollArea.CanvasSize = UDim2.new(0, 0, 0, 0)
+    ScrollArea.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    ScrollArea.ZIndex = 8
+    ScrollArea.Parent = MainWindow
+
+    local ScrollPad = Instance.new("UIPadding")
+    ScrollPad.PaddingLeft = UDim.new(0, 6)
+    ScrollPad.PaddingRight = UDim.new(0, 12)
+    ScrollPad.PaddingTop = UDim.new(0, 4)
+    ScrollPad.PaddingBottom = UDim.new(0, 10)
+    ScrollPad.Parent = ScrollArea
+
+    -- // BOTTOM POLLEN FOOTER BAR
+    local BottomBar = Instance.new("Frame")
+    BottomBar.Position = UDim2.new(0, 0, 1, -46)
+    BottomBar.Size = UDim2.new(1, 0, 0, 46)
+    BottomBar.BackgroundColor3 = Glass.Panel
+    BottomBar.BackgroundTransparency = 0.30
+    BottomBar.BorderSizePixel = 0
+    BottomBar.ZIndex = 8
+    BottomBar.Parent = MainWindow
+
+    local BotDivider = Instance.new("Frame")
+    BotDivider.Size = UDim2.new(1, 0, 0, 1)
+    BotDivider.BackgroundColor3 = Glass.White
+    BotDivider.BackgroundTransparency = 0.88
+    BotDivider.BorderSizePixel = 0
+    BotDivider.ZIndex = 9
+    BotDivider.Parent = BottomBar
+
+    local PollenCaption = Instance.new("TextLabel")
+    PollenCaption.Position = UDim2.new(0, 18, 0, 7)
+    PollenCaption.Size = UDim2.new(0.4, 0, 0, 13)
+    PollenCaption.BackgroundTransparency = 1
+    PollenCaption.Text = "POLLEN"
+    PollenCaption.TextColor3 = Glass.Silver
+    PollenCaption.Font = Enum.Font.GothamBold
+    PollenCaption.TextSize = 10
+    PollenCaption.TextXAlignment = Enum.TextXAlignment.Left
+    PollenCaption.ZIndex = 9
+    PollenCaption.Parent = BottomBar
+
+    local PollenPctLbl = Instance.new("TextLabel")
+    PollenPctLbl.Position = UDim2.new(0.4, 0, 0, 7)
+    PollenPctLbl.Size = UDim2.new(0.6, -18, 0, 13)
+    PollenPctLbl.BackgroundTransparency = 1
+    PollenPctLbl.Text = "0 / 0  •  0%"
+    PollenPctLbl.TextColor3 = Glass.White
+    PollenPctLbl.Font = Enum.Font.GothamBold
+    PollenPctLbl.TextSize = 10
+    PollenPctLbl.TextXAlignment = Enum.TextXAlignment.Right
+    PollenPctLbl.ZIndex = 9
+    PollenPctLbl.Parent = BottomBar
+
+    local PollenTrack = Instance.new("Frame")
+    PollenTrack.Position = UDim2.new(0, 18, 0, 26)
+    PollenTrack.Size = UDim2.new(1, -36, 0, 8)
+    PollenTrack.BackgroundColor3 = Glass.Card
+    PollenTrack.BackgroundTransparency = 0.15
+    PollenTrack.ZIndex = 9
+    PollenTrack.Parent = BottomBar
+    Round(PollenTrack, 4)
+    SpecularRim(PollenTrack, 1, 0.45, 0.68)
+
+    local PollenFill = Instance.new("Frame")
+    PollenFill.Size = UDim2.new(0, 0, 1, 0)
+    PollenFill.BackgroundColor3 = getTheme().accent
+    PollenFill.ZIndex = 10
+    PollenFill.Parent = PollenTrack
+    Round(PollenFill, 4)
+    table.insert(UI.AccentUpdaters, function(acc) PollenFill.BackgroundColor3 = acc end)
+
+    -- // COMPONENT BUILDERS
+    local Pages, TabBtns = {}, {}
+    local ActiveTabName = "FARM"
+
+    local function SelectTab(name)
+        ActiveTabName = name
+        local acc = getTheme().accent
         for k, p in pairs(Pages) do
             local act = (k == name)
             p.Visible = act
             Tween(TabBtns[k].btn, T_SNAP, {
                 TextColor3 = act and Glass.White or Glass.Dim,
-                BackgroundColor3 = act and Glass.Hover or Glass.Row,
-                BackgroundTransparency = act and 0.14 or 0.35,
+                BackgroundColor3 = act and Glass.Hover or Glass.Card,
+                BackgroundTransparency = act and 0.15 or 0.55,
             })
-            Tween(TabBtns[k].stroke, T_SNAP, {
-                Thickness = act and 1.35 or 1.1,
+            Tween(TabBtns[k].bar, T_SNAP, {
+                BackgroundTransparency = act and 0 or 1,
+                BackgroundColor3 = acc,
             })
+        end
+        ScrollArea.CanvasPosition = Vector2.new(0, 0)
+    end
+
+    table.insert(UI.AccentUpdaters, function(acc)
+        if TabBtns[ActiveTabName] then
+            TabBtns[ActiveTabName].bar.BackgroundColor3 = acc
         end
     end)
 
-    return holder
-end
+    local function CreatePage(name)
+        local holder = Instance.new("Frame")
+        holder.Name = name
+        holder.Size = UDim2.new(1, 0, 0, 0)
+        holder.AutomaticSize = Enum.AutomaticSize.Y
+        holder.BackgroundTransparency = 1
+        holder.Visible = false
+        holder.ZIndex = 8
+        holder.Parent = ScrollArea
 
-local function AddToggle(page, label, key, onChange)
-    local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.Row
-    row.BackgroundTransparency = 0.22
-    row.Text = ""
-    row.AutoButtonColor = false
-    row.ZIndex = 9
-    row.Parent = page
-    Round(row, 13)
-    local rowRim = SpecularRim(row, 1.1, 0.42, 0.68)
+        local lay = Instance.new("UIListLayout")
+        lay.Padding = UDim.new(0, 8)
+        lay.Parent = holder
+        Pages[name] = holder
 
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -68, 1, 0)
-    lbl.Position = UDim2.new(0, 15, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = label
-    lbl.TextColor3 = Glass.White
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 10
-    lbl.Parent = row
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 34)
+        btn.BackgroundColor3 = Glass.Card
+        btn.BackgroundTransparency = 0.55
+        btn.Text = "   " .. name
+        btn.TextColor3 = Glass.Dim
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 11
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.AutoButtonColor = false
+        btn.ZIndex = 9
+        btn.Parent = NavList
+        Round(btn, 10)
+        SpecularRim(btn, 1, 0.52, 0.78)
 
-    local pill = Instance.new("Frame")
-    pill.Size = UDim2.new(0, 42, 0, 22)
-    pill.Position = UDim2.new(1, -54, 0.5, -11)
-    pill.BackgroundColor3 = App.Config[key] and getTheme().accent or Glass.Off
-    pill.ZIndex = 10
-    pill.Parent = row
-    Round(pill, 11)
-    SpecularRim(pill, 1, 0.45, 0.70)
+        local bar = Instance.new("Frame")
+        bar.Position = UDim2.new(0, 4, 0.5, -8)
+        bar.Size = UDim2.new(0, 3, 0, 16)
+        bar.BackgroundColor3 = getTheme().accent
+        bar.BackgroundTransparency = 1
+        bar.BorderSizePixel = 0
+        bar.ZIndex = 10
+        bar.Parent = btn
+        Round(bar, 2)
 
-    local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 16, 0, 16)
-    knob.Position = App.Config[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
-    knob.BackgroundColor3 = App.Config[key] and Glass.Base or Glass.White
-    knob.ZIndex = 11
-    knob.Parent = pill
-    Round(knob, 8)
+        TabBtns[name] = { btn = btn, bar = bar }
 
-    table.insert(ActiveAccentElements, function(acc)
-        if App.Config[key] then pill.BackgroundColor3 = acc end
-    end)
-
-    row.MouseEnter:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.14 })
-        Tween(rowRim, T_SNAP, { Thickness = 1.35 })
-    end)
-    row.MouseLeave:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.Row, BackgroundTransparency = 0.22 })
-        Tween(rowRim, T_SNAP, { Thickness = 1.1 })
-    end)
-
-    row.MouseButton1Click:Connect(function()
-        App.Config[key] = not App.Config[key]
-        local on = App.Config[key]
-        Tween(pill, T_SNAP, { BackgroundColor3 = on and getTheme().accent or Glass.Off })
-        Tween(knob, T_SNAP, {
-            Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
-            BackgroundColor3 = on and Glass.Base or Glass.White,
-        })
-        App.SaveConfig()
-        if onChange then onChange(on) end
-    end)
-end
-
-local function AddCycle(page, label, options, key, onChange)
-    local row = Instance.new("TextButton")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.Row
-    row.BackgroundTransparency = 0.22
-    row.Text = ""
-    row.AutoButtonColor = false
-    row.ZIndex = 9
-    row.Parent = page
-    Round(row, 13)
-    local rowRim = SpecularRim(row, 1.1, 0.42, 0.68)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -28, 1, 0)
-    lbl.Position = UDim2.new(0, 15, 0, 0)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = label .. "  •  " .. tostring(App.Config[key])
-    lbl.TextColor3 = Glass.White
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.ZIndex = 10
-    lbl.Parent = row
-
-    local idx = 1
-    for i, v in ipairs(options) do
-        if v == App.Config[key] then idx = i break end
-    end
-
-    row.MouseEnter:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.14 })
-        Tween(rowRim, T_SNAP, { Thickness = 1.35 })
-    end)
-    row.MouseLeave:Connect(function()
-        Tween(row, T_SNAP, { BackgroundColor3 = Glass.Row, BackgroundTransparency = 0.22 })
-        Tween(rowRim, T_SNAP, { Thickness = 1.1 })
-    end)
-
-    row.MouseButton1Click:Connect(function()
-        idx = (idx % #options) + 1
-        App.Config[key] = options[idx]
-        lbl.Text = label .. "  •  " .. tostring(App.Config[key])
-        Tween(row, T_SNAP, { BackgroundTransparency = 0.10 })
-        task.delay(0.09, function()
-            if App.Alive() and row.Parent then
-                Tween(row, T_SNAP, { BackgroundTransparency = 0.22 })
+        btn.MouseEnter:Connect(function()
+            if ActiveTabName ~= name then
+                Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.30 })
             end
         end)
-        App.SaveConfig()
-        if onChange then onChange(App.Config[key]) end
+        btn.MouseLeave:Connect(function()
+            if ActiveTabName ~= name then
+                Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Card, BackgroundTransparency = 0.55 })
+            end
+        end)
+        btn.MouseButton1Click:Connect(function()
+            SelectTab(name)
+        end)
+
+        return holder
+    end
+
+    local function AddSection(page, title)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, 0, 0, 18)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = string.upper(title)
+        lbl.TextColor3 = Glass.Dim
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 10
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.ZIndex = 9
+        lbl.Parent = page
+    end
+
+    local function AddToggle(page, label, key, onChange)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, 0, 0, 40)
+        row.BackgroundColor3 = Glass.Card
+        row.BackgroundTransparency = 0.22
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.ZIndex = 9
+        row.Parent = page
+        Round(row, 12)
+        local rowRim = SpecularRim(row, 1.1, 0.44, 0.70)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -68, 1, 0)
+        lbl.Position = UDim2.new(0, 14, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = label
+        lbl.TextColor3 = Glass.White
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 12
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.ZIndex = 10
+        lbl.Parent = row
+
+        local pill = Instance.new("Frame")
+        pill.Size = UDim2.new(0, 40, 0, 20)
+        pill.Position = UDim2.new(1, -52, 0.5, -10)
+        pill.ZIndex = 10
+        pill.Parent = row
+        Round(pill, 10)
+        SpecularRim(pill, 1, 0.45, 0.70)
+
+        local knob = Instance.new("Frame")
+        knob.Size = UDim2.new(0, 14, 0, 14)
+        knob.ZIndex = 11
+        knob.Parent = pill
+        Round(knob, 7)
+
+        local function sync(animated)
+            local on = App.Config[key] == true
+            local targetBg = on and getTheme().accent or Glass.Off
+            local targetPos = on and UDim2.new(1, -17, 0.5, -7) or UDim2.new(0, 3, 0.5, -7)
+            local targetKnob = on and Glass.Base or Glass.White
+            if animated then
+                Tween(pill, T_SNAP, { BackgroundColor3 = targetBg })
+                Tween(knob, T_SNAP, { Position = targetPos, BackgroundColor3 = targetKnob })
+            else
+                pill.BackgroundColor3 = targetBg
+                knob.Position = targetPos
+                knob.BackgroundColor3 = targetKnob
+            end
+        end
+
+        sync(false)
+        table.insert(UI.SyncCallbacks, function() sync(false) end)
+        table.insert(UI.AccentUpdaters, function(acc)
+            if App.Config[key] then pill.BackgroundColor3 = acc end
+        end)
+
+        row.MouseEnter:Connect(function()
+            Tween(row, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.14 })
+            Tween(rowRim, T_SNAP, { Thickness = 1.3 })
+        end)
+        row.MouseLeave:Connect(function()
+            Tween(row, T_SNAP, { BackgroundColor3 = Glass.Card, BackgroundTransparency = 0.22 })
+            Tween(rowRim, T_SNAP, { Thickness = 1.1 })
+        end)
+
+        row.MouseButton1Click:Connect(function()
+            App.Config[key] = not App.Config[key]
+            sync(true)
+            App.SaveConfig()
+            if onChange then onChange(App.Config[key]) end
+        end)
+    end
+
+    local function AddSlider(page, label, key, minV, maxV, step, suffix, onChange)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 52)
+        row.BackgroundColor3 = Glass.Card
+        row.BackgroundTransparency = 0.22
+        row.ZIndex = 9
+        row.Parent = page
+        Round(row, 12)
+        SpecularRim(row, 1.1, 0.44, 0.70)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Position = UDim2.new(0, 14, 0, 7)
+        lbl.Size = UDim2.new(0.65, 0, 0, 16)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = label
+        lbl.TextColor3 = Glass.White
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 11
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.ZIndex = 10
+        lbl.Parent = row
+
+        local valLbl = Instance.new("TextLabel")
+        valLbl.Position = UDim2.new(0.65, 0, 0, 7)
+        valLbl.Size = UDim2.new(0.35, -14, 0, 16)
+        valLbl.BackgroundTransparency = 1
+        valLbl.TextColor3 = getTheme().accent
+        valLbl.Font = Enum.Font.GothamBold
+        valLbl.TextSize = 11
+        valLbl.TextXAlignment = Enum.TextXAlignment.Right
+        valLbl.ZIndex = 10
+        valLbl.Parent = row
+
+        local track = Instance.new("TextButton")
+        track.Position = UDim2.new(0, 14, 0, 31)
+        track.Size = UDim2.new(1, -28, 0, 8)
+        track.BackgroundColor3 = Glass.Off
+        track.Text = ""
+        track.AutoButtonColor = false
+        track.ZIndex = 10
+        track.Parent = row
+        Round(track, 4)
+
+        local fill = Instance.new("Frame")
+        fill.Size = UDim2.new(0, 0, 1, 0)
+        fill.BackgroundColor3 = getTheme().accent
+        fill.ZIndex = 11
+        fill.Parent = track
+        Round(fill, 4)
+
+        local knob = Instance.new("Frame")
+        knob.AnchorPoint = Vector2.new(0.5, 0.5)
+        knob.Position = UDim2.new(1, 0, 0.5, 0)
+        knob.Size = UDim2.new(0, 12, 0, 12)
+        knob.BackgroundColor3 = Glass.White
+        knob.ZIndex = 12
+        knob.Parent = fill
+        Round(knob, 6)
+
+        table.insert(UI.AccentUpdaters, function(acc)
+            valLbl.TextColor3 = acc
+            fill.BackgroundColor3 = acc
+        end)
+
+        local function applyValue(v, fireCb)
+            v = math.clamp(math.floor((v / step) + 0.5) * step, minV, maxV)
+            if step < 1 then v = math.floor(v * 100 + 0.5) / 100 end
+            App.Config[key] = v
+            local ratio = (v - minV) / math.max(0.0001, maxV - minV)
+            fill.Size = UDim2.new(ratio, 0, 1, 0)
+            valLbl.Text = tostring(v) .. (suffix or "")
+            if fireCb and onChange then onChange(v) end
+        end
+
+        applyValue(tonumber(App.Config[key]) or minV, false)
+        table.insert(UI.SyncCallbacks, function()
+            applyValue(tonumber(App.Config[key]) or minV, false)
+        end)
+
+        local function updateFromX(absX)
+            local w = math.max(1, track.AbsoluteSize.X)
+            local ratio = math.clamp((absX - track.AbsolutePosition.X) / w, 0, 1)
+            applyValue(minV + ratio * (maxV - minV), true)
+        end
+
+        track.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                UI.ActiveSlider = { update = updateFromX, finish = function() App.SaveConfig() end }
+                updateFromX(inp.Position.X)
+            end
+        end)
+    end
+
+    local function AddDropdown(page, label, options, key, onChange)
+        local wrap = Instance.new("Frame")
+        wrap.Size = UDim2.new(1, 0, 0, 40)
+        wrap.AutomaticSize = Enum.AutomaticSize.Y
+        wrap.BackgroundColor3 = Glass.Card
+        wrap.BackgroundTransparency = 0.22
+        wrap.ClipsDescendants = true
+        wrap.ZIndex = 9
+        wrap.Parent = page
+        Round(wrap, 12)
+        SpecularRim(wrap, 1.1, 0.44, 0.70)
+
+        local header = Instance.new("TextButton")
+        header.Size = UDim2.new(1, 0, 0, 40)
+        header.BackgroundTransparency = 1
+        header.Text = ""
+        header.AutoButtonColor = false
+        header.ZIndex = 10
+        header.Parent = wrap
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Position = UDim2.new(0, 14, 0, 0)
+        lbl.Size = UDim2.new(1, -44, 1, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = label .. "  •  " .. tostring(App.Config[key])
+        lbl.TextColor3 = Glass.White
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 12
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.ZIndex = 10
+        lbl.Parent = header
+
+        local arrow = Instance.new("TextLabel")
+        arrow.AnchorPoint = Vector2.new(1, 0.5)
+        arrow.Position = UDim2.new(1, -14, 0.5, 0)
+        arrow.Size = UDim2.new(0, 16, 0, 16)
+        arrow.BackgroundTransparency = 1
+        arrow.Text = "▾"
+        arrow.TextColor3 = Glass.Silver
+        arrow.Font = Enum.Font.GothamBold
+        arrow.TextSize = 13
+        arrow.ZIndex = 10
+        arrow.Parent = header
+
+        local listFrame = Instance.new("Frame")
+        listFrame.Position = UDim2.new(0, 8, 0, 42)
+        listFrame.Size = UDim2.new(1, -16, 0, 0)
+        listFrame.AutomaticSize = Enum.AutomaticSize.Y
+        listFrame.BackgroundTransparency = 1
+        listFrame.Visible = false
+        listFrame.ZIndex = 10
+        listFrame.Parent = wrap
+
+        local lLay = Instance.new("UIListLayout")
+        lLay.Padding = UDim.new(0, 4)
+        lLay.Parent = listFrame
+
+        local lPad = Instance.new("UIPadding")
+        lPad.PaddingBottom = UDim.new(0, 8)
+        lPad.Parent = listFrame
+
+        local optBtns = {}
+        local open = false
+        header.MouseButton1Click:Connect(function()
+            open = not open
+            listFrame.Visible = open
+            arrow.Text = open and "▴" or "▾"
+        end)
+
+        local function sync()
+            local cur = App.Config[key]
+            local acc = getTheme().accent
+            lbl.Text = label .. "  •  " .. tostring(cur)
+            for optVal, btn in pairs(optBtns) do
+                btn.TextColor3 = (optVal == cur) and acc or Glass.Silver
+            end
+        end
+
+        for _, opt in ipairs(options) do
+            local ob = Instance.new("TextButton")
+            ob.Size = UDim2.new(1, 0, 0, 28)
+            ob.BackgroundColor3 = Glass.Panel
+            ob.BackgroundTransparency = 0.25
+            ob.Text = "  " .. tostring(opt)
+            ob.TextColor3 = (opt == App.Config[key]) and getTheme().accent or Glass.Silver
+            ob.Font = Enum.Font.GothamMedium
+            ob.TextSize = 11
+            ob.TextXAlignment = Enum.TextXAlignment.Left
+            ob.AutoButtonColor = false
+            ob.ZIndex = 11
+            ob.Parent = listFrame
+            Round(ob, 8)
+            optBtns[opt] = ob
+
+            ob.MouseEnter:Connect(function()
+                Tween(ob, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.12 })
+            end)
+            ob.MouseLeave:Connect(function()
+                Tween(ob, T_SNAP, { BackgroundColor3 = Glass.Panel, BackgroundTransparency = 0.25 })
+            end)
+            ob.MouseButton1Click:Connect(function()
+                App.Config[key] = opt
+                sync()
+                open = false
+                listFrame.Visible = false
+                arrow.Text = "▾"
+                App.SaveConfig()
+                if onChange then onChange(opt) end
+            end)
+        end
+
+        table.insert(UI.SyncCallbacks, sync)
+        table.insert(UI.AccentUpdaters, sync)
+    end
+
+    local function AddButton(page, label, onClick)
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 38)
+        btn.BackgroundColor3 = Glass.Card
+        btn.BackgroundTransparency = 0.18
+        btn.Text = label
+        btn.TextColor3 = Glass.White
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 11
+        btn.AutoButtonColor = false
+        btn.ZIndex = 9
+        btn.Parent = page
+        Round(btn, 12)
+        local rim = SpecularRim(btn, 1.15, 0.35, 0.62)
+
+        btn.MouseEnter:Connect(function()
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Hover, BackgroundTransparency = 0.10 })
+            Tween(rim, T_SNAP, { Thickness = 1.35 })
+        end)
+        btn.MouseLeave:Connect(function()
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.Card, BackgroundTransparency = 0.18 })
+            Tween(rim, T_SNAP, { Thickness = 1.15 })
+        end)
+        btn.MouseButton1Click:Connect(function()
+            Tween(btn, T_SNAP, { BackgroundTransparency = 0.05 })
+            task.delay(0.10, function()
+                if App.Alive() and btn.Parent then
+                    Tween(btn, T_SNAP, { BackgroundTransparency = 0.18 })
+                end
+            end)
+            if onClick then onClick() end
+        end)
+    end
+
+    local function AddInput(page, placeholder, key, onSubmit)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 40)
+        row.BackgroundColor3 = Glass.Card
+        row.BackgroundTransparency = 0.22
+        row.ZIndex = 9
+        row.Parent = page
+        Round(row, 12)
+        SpecularRim(row, 1.1, 0.44, 0.70)
+
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(1, -28, 1, 0)
+        box.Position = UDim2.new(0, 14, 0, 0)
+        box.BackgroundTransparency = 1
+        box.Text = tostring(App.Config[key] or "")
+        box.PlaceholderText = placeholder
+        box.PlaceholderColor3 = Glass.Dim
+        box.TextColor3 = Glass.White
+        box.Font = Enum.Font.GothamMedium
+        box.TextSize = 11
+        box.TextXAlignment = Enum.TextXAlignment.Left
+        box.ClearTextOnFocus = false
+        box.ZIndex = 10
+        box.Parent = row
+
+        table.insert(UI.SyncCallbacks, function()
+            box.Text = tostring(App.Config[key] or "")
+        end)
+
+        box.FocusLost:Connect(function()
+            App.Config[key] = box.Text
+            App.SaveConfig()
+            if onSubmit then onSubmit(box.Text) end
+        end)
+    end
+
+    -- // BUILD PAGES
+    local pFarm = CreatePage("FARM")
+    local pConv = CreatePage("CONVERT")
+    local pBoost = CreatePage("BOOST")
+    local pMove = CreatePage("MOVE")
+    local pTheme = CreatePage("THEME")
+
+    -- FARM TAB
+    AddSection(pFarm, "AutoFarm (Sky-Drop + Fast Walk)")
+    AddToggle(pFarm, "AUTO FARM", "AutoFarm", function(v)
+        if v then
+            Collector.EnsureEquipped()
+            Farm.State = "GoField"
+        else
+            Mover.Release()
+            Farm.State = "Idle"
+        end
     end)
-end
-
-local function AddInput(page, placeholder, key, onSubmit)
-    local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.Row
-    row.BackgroundTransparency = 0.22
-    row.ZIndex = 9
-    row.Parent = page
-    Round(row, 13)
-    SpecularRim(row, 1.1, 0.42, 0.68)
-
-    local box = Instance.new("TextBox")
-    box.Size = UDim2.new(1, -28, 1, 0)
-    box.Position = UDim2.new(0, 14, 0, 0)
-    box.BackgroundTransparency = 1
-    box.Text = tostring(App.Config[key] or "")
-    box.PlaceholderText = placeholder
-    box.PlaceholderColor3 = Glass.Dim
-    box.TextColor3 = Glass.White
-    box.Font = Enum.Font.GothamMedium
-    box.TextSize = 11
-    box.TextXAlignment = Enum.TextXAlignment.Left
-    box.ClearTextOnFocus = false
-    box.ZIndex = 10
-    box.Parent = row
-
-    box.FocusLost:Connect(function()
-        App.Config[key] = box.Text
-        App.SaveConfig()
-        if onSubmit then onSubmit(box.Text) end
+    AddDropdown(pFarm, "FIELD", FIELD_NAMES, "SelectedField", function()
+        if App.Config.AutoFarm then
+            Mover.Release()
+            Farm.State = "GoField"
+        end
     end)
-end
+    AddSection(pFarm, "Collectors & Protection")
+    AddToggle(pFarm, "AUTO DIG", "AutoDig")
+    AddSlider(pFarm, "DIG INTERVAL", "DigInterval", 0.10, 0.45, 0.02, "s")
+    AddToggle(pFarm, "COLLECT TOKENS", "CollectTokens")
+    AddToggle(pFarm, "POP BUBBLES", "PopBubbles")
+    AddToggle(pFarm, "AUTO SPRINKLER", "AutoSprinkler")
+    AddSlider(pFarm, "SPRINKLER COUNT", "SprinklerCount", 1, 4, 1, "")
+    AddToggle(pFarm, "MOB DODGE (AUTO JUMP)", "MobDodge")
+    AddToggle(pFarm, "ANTI-AFK PROTECTION", "AntiAFK")
 
-local pFarm = CreatePage("FARM")
-local pConv = CreatePage("CONVERT")
-local pTheme = CreatePage("THEME")
+    -- CONVERT TAB
+    AddSection(pConv, "Pollen Conversion")
+    AddSlider(pConv, "CONVERT AT", "ConvertAt", 50, 100, 5, "%")
+    AddToggle(pConv, "USE CONVERTERS IN FIELD", "UseConvertersInField")
+    AddToggle(pConv, "AUTO MICRO-CONVERTER", "AutoMicro")
+    AddToggle(pConv, "AUTO HONEYSUCKLE", "AutoHoneysuckle")
+    AddToggle(pConv, "AUTO COCONUT", "AutoCoconut")
+    AddToggle(pConv, "HIVE CONVERT FALLBACK", "HiveConvertFallback")
+    AddSection(pConv, "Quick Actions")
+    AddButton(pConv, "USE MICRO-CONVERTER NOW", function()
+        Remotes.Fire("PlayerActivesCommand", 0.4, "Manual_Micro", { Name = "Micro-Converter" })
+    end)
 
-Pages.FARM.Visible = true
-TabBtns.FARM.btn.TextColor3 = Glass.White
-TabBtns.FARM.btn.BackgroundColor3 = Glass.Hover
-TabBtns.FARM.btn.BackgroundTransparency = 0.14
-TabBtns.FARM.stroke.Thickness = 1.35
+    -- BOOST TAB
+    AddSection(pBoost, "Auto Dispensers")
+    AddToggle(pBoost, "AUTO WEALTH CLOCK", "AutoWealthClock")
+    AddToggle(pBoost, "HONEY DISPENSER", "AutoHoneyDisp")
+    AddToggle(pBoost, "BLUEBERRY DISPENSER", "AutoBlueDisp")
+    AddToggle(pBoost, "STRAWBERRY DISPENSER", "AutoRedDisp")
+    AddToggle(pBoost, "TREAT DISPENSER", "AutoTreatDisp")
+    AddToggle(pBoost, "GLUE DISPENSER", "AutoGlueDisp")
+    AddSection(pBoost, "Field Buffs (While Farming)")
+    AddToggle(pBoost, "AUTO GUMDROPS", "AutoGumdrops")
+    AddToggle(pBoost, "AUTO STINGER", "AutoStinger")
+    AddToggle(pBoost, "AUTO GLITTER", "AutoGlitter")
+    AddToggle(pBoost, "AUTO CLOUD VIAL", "AutoCloudVial")
 
-AddToggle(pFarm, "AUTO FARM (SKY-DROP + WALK)", "AutoFarm", function(v)
-    if v then
-        Collector.EnsureEquipped()
-        Farm.State = "GoField"
-    else
+    -- MOVE TAB
+    AddSection(pMove, "Character Movement")
+    AddToggle(pMove, "CUSTOM WALKSPEED", "EnableSpeed")
+    AddSlider(pMove, "WALK SPEED", "WalkSpeed", 24, 96, 2, "")
+    AddToggle(pMove, "CUSTOM JUMPPOWER", "EnableJump")
+    AddSlider(pMove, "JUMP POWER", "JumpPower", 50, 115, 5, "")
+    AddSection(pMove, "Sky-Drop Travel")
+    AddSlider(pMove, "SKY FLY SPEED", "FlySpeed", 45, 125, 5, "")
+    AddSlider(pMove, "SKY DROP HEIGHT", "SkyHeight", 28, 76, 4, " st")
+    AddSection(pMove, "Quick Sky-Drop")
+    AddButton(pMove, "SKY-DROP TO SELECTED FIELD", function()
+        task.spawn(function()
+            Mover.SkyDropTo(Farm.GetField().cf.Position, true)
+        end)
+    end)
+    AddButton(pMove, "SKY-DROP TO HIVE", function()
+        task.spawn(function()
+            local pad = Farm.GetHivePad(Farm.GetHive())
+            if pad then Mover.SkyDropTo(pad.Position, true) end
+        end)
+    end)
+
+    -- THEME TAB
+    AddSection(pTheme, "Live Animated Background (GIF)")
+    AddDropdown(pTheme, "LIVE THEME", { "Aurora", "Sakura", "Cyber", "Abyss", "Crimson" }, "BgTheme", function()
+        ApplyThemeVisuals()
+    end)
+    AddSlider(pTheme, "GLASS TRANSPARENCY", "BgOpacity", 0.04, 0.42, 0.02, "", function(val)
+        ApplyOpacity(val)
+    end)
+    AddInput(pTheme, "Custom Image/Video ID (пусто = Live GIF)", "CustomBgId", function(txt)
+        ApplyCustomBg(txt)
+    end)
+    AddSection(pTheme, "Config")
+    AddButton(pTheme, "RESET CONFIG TO DEFAULT", function()
         Mover.Release()
         Farm.State = "Idle"
-    end
-end)
-AddCycle(pFarm, "FIELD", FIELD_NAMES, "SelectedField", function()
-    if App.Config.AutoFarm then
-        Mover.Release()
-        Farm.State = "GoField"
-    end
-end)
-AddToggle(pFarm, "AUTO DIG", "AutoDig")
-AddToggle(pFarm, "TOKENS", "CollectTokens")
-AddToggle(pFarm, "BUBBLES", "PopBubbles")
-AddToggle(pFarm, "SPRINKLER", "AutoSprinkler")
-AddToggle(pFarm, "CUSTOM WALKSPEED", "EnableSpeed")
-AddCycle(pFarm, "WALKSPEED", { 40, 52, 60, 72, 84 }, "WalkSpeed")
-AddCycle(pFarm, "SKY FLY SPEED", { 60, 78, 95, 115 }, "FlySpeed")
+        for k, v in pairs(App.DefaultConfig) do App.Config[k] = v end
+        App.SaveConfig()
+        for _, fn in ipairs(UI.SyncCallbacks) do pcall(fn) end
+        ApplyOpacity(App.Config.BgOpacity)
+        ApplyThemeVisuals()
+        ApplyCustomBg("")
+    end)
 
-AddToggle(pConv, "CONVERTERS IN FIELD", "UseConvertersInField")
-AddToggle(pConv, "MICRO-CONVERTER", "AutoMicro")
-AddToggle(pConv, "HONEYSUCKLE", "AutoHoneysuckle")
-AddToggle(pConv, "COCONUT", "AutoCoconut")
-AddToggle(pConv, "HIVE FALLBACK", "HiveConvertFallback")
-AddCycle(pConv, "CONVERT AT %", { 75, 85, 95, 100 }, "ConvertAt")
-
-AddCycle(pTheme, "LIVE GIF BG", { "Aurora", "Sakura", "Cyber", "Abyss" }, "BgTheme", function()
+    SelectTab("FARM")
+    ApplyOpacity(App.Config.BgOpacity)
     ApplyThemeVisuals()
-end)
-AddCycle(pTheme, "DARKNESS", { 0.08, 0.16, 0.26, 0.38 }, "BgOpacity", function(val)
-    Tween(GlassIsland, T_SMOOTH, { BackgroundTransparency = val })
-end)
-AddInput(pTheme, "Custom Image/Video ID (пусто = Live GIF)", "CustomBgId", function(txt)
-    ApplyCustomBg(txt)
-end)
+    ApplyCustomBg(App.Config.CustomBgId)
 
-ApplyThemeVisuals()
-ApplyCustomBg(App.Config.CustomBgId)
+    -- // DRAG, SLIDER INPUT & RIGHTSHIFT TOGGLE (SAFE CLAMP)
+    local dragging, dragStart, startPos = false, nil, nil
+    local savedPos = MainWindow.Position
 
--- Dragging & RightShift toggle (без сползания и без утечек)
-local dragging, dragStart, startPos = false, nil, nil
-local savedPos = RootOverlay.Position
+    TopBar.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = inp.Position
+            startPos = MainWindow.Position
+        end
+    end)
 
-PillHeader.InputBegan:Connect(function(inp)
-    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = inp.Position
-        startPos = RootOverlay.Position
-    end
-end)
+    App.Janitor:Add(UserInputService.InputChanged:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+            if UI.ActiveSlider then
+                UI.ActiveSlider.update(inp.Position.X)
+            elseif dragging then
+                local d = inp.Position - dragStart
+                local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+                local maxX = math.max(0, vp.X * 0.5 - 290)
+                local maxY = math.max(0, vp.Y * 0.5 - 215)
+                local tx = math.clamp(startPos.X.Offset + d.X, -maxX, maxX)
+                local ty = math.clamp(startPos.Y.Offset + d.Y, -maxY, maxY)
+                savedPos = UDim2.new(0.5, tx, 0.5, ty)
+                MainWindow.Position = savedPos
+            end
+        end
+    end))
 
-App.Janitor:Add(UserInputService.InputChanged:Connect(function(inp)
-    if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-        local d = inp.Position - dragStart
-        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
-        local targetX = math.clamp(startPos.X.Offset + d.X, -vp.X * 0.5 + 220, vp.X * 0.5 - 220)
-        local targetY = math.clamp(startPos.Y.Offset + d.Y, -vp.Y * 0.5 + 230, vp.Y * 0.5 - 230)
-        savedPos = UDim2.new(0.5, targetX, 0.5, targetY)
-        RootOverlay.Position = savedPos
-    end
-end))
+    App.Janitor:Add(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+            if UI.ActiveSlider then
+                UI.ActiveSlider.finish()
+                UI.ActiveSlider = nil
+            end
+        end
+    end))
 
-App.Janitor:Add(UserInputService.InputEnded:Connect(function(inp)
-    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-        dragging = false
-    end
-end))
-
-local menuOpen = true
-App.Janitor:Add(UserInputService.InputBegan:Connect(function(inp, gp)
-    if not gp and inp.KeyCode == Enum.KeyCode.RightShift then
-        menuOpen = not menuOpen
-        local baseX, baseY = savedPos.X.Offset, savedPos.Y.Offset
-        if menuOpen then
-            RootOverlay.Visible = true
-            RootOverlay.Position = UDim2.new(0.5, baseX, 0.5, baseY + 14)
-            Tween(RootOverlay, T_SMOOTH, { Position = savedPos })
+    local function ToggleMenu()
+        UI.MenuOpen = not UI.MenuOpen
+        if UI.MenuTween then
+            pcall(function() UI.MenuTween:Cancel() end)
+            UI.MenuTween = nil
+        end
+        local bx, by = savedPos.X.Offset, savedPos.Y.Offset
+        if UI.MenuOpen then
+            MainWindow.Visible = true
+            MainWindow.Position = UDim2.new(0.5, bx, 0.5, by + 16)
+            UI.MenuTween = Tween(MainWindow, T_SMOOTH, { Position = savedPos })
         else
-            local tw = Tween(RootOverlay, T_SNAP, { Position = UDim2.new(0.5, baseX, 0.5, baseY + 14) })
-            tw.Completed:Connect(function()
-                if not menuOpen and RootOverlay.Parent then
-                    RootOverlay.Visible = false
-                    RootOverlay.Position = savedPos
+            local tw = Tween(MainWindow, T_SNAP, { Position = UDim2.new(0.5, bx, 0.5, by + 16) })
+            UI.MenuTween = tw
+            tw.Completed:Connect(function(st)
+                if st == Enum.PlaybackState.Completed and not UI.MenuOpen and MainWindow.Parent then
+                    MainWindow.Visible = false
+                    MainWindow.Position = savedPos
                 end
             end)
         end
     end
-end))
 
--- Цикл анимации живого GIF-фона (ставится на паузу при скрытии меню)
-App.Janitor:Spawn(function()
-    local t = 0
-    while App.Alive() do
-        if menuOpen and RootOverlay.Visible then
-            local dt = 0.033
-            t = t + dt
-            local th = getTheme()
-            for _, o in ipairs(Orbs) do
-                local d = o.def
-                local nx = d.x + math.sin(t * d.sx + d.ph) * 0.22
-                local ny = d.y + math.cos(t * d.sy + d.ph) * 0.18
-                o.frame.Position = UDim2.new(nx, 0, ny, 0)
-                o.grad.Rotation = (t * 28 + d.ph * 45) % 360
-            end
-            for _, p in ipairs(Particles) do
-                p.y = p.y + (th.dir * p.vy * dt)
-                p.x = p.x + math.sin(t * 1.4 + p.ph) * 0.002 + p.vx * dt
-                if p.y < -0.05 then p.y = 1.05; p.x = math.random()
-                elseif p.y > 1.05 then p.y = -0.05; p.x = math.random() end
-                if p.x < -0.05 then p.x = 1.05
-                elseif p.x > 1.05 then p.x = -0.05 end
-                p.frame.Position = UDim2.new(p.x, 0, p.y, 0)
-            end
-            task.wait(dt)
-        else
-            task.wait(0.25)
+    HideBtn.MouseButton1Click:Connect(ToggleMenu)
+
+    App.Janitor:Add(UserInputService.InputBegan:Connect(function(inp, gp)
+        if not gp and inp.KeyCode == Enum.KeyCode.RightShift then
+            ToggleMenu()
         end
-    end
-end)
+    end))
 
-local STATE_LABELS = {
-    Idle = { "IDLE", Glass.Dim },
-    GoField = { "SKY DROP", Glass.Silver },
-    Collect = { "WALK FARM", Glass.Green },
-    Convert = { "HIVE", Glass.Amber },
-}
+    -- // LIVE GIF BACKGROUND LOOP (пауза при скрытии меню)
+    App.Janitor:Spawn(function()
+        local t = 0
+        while App.Alive() do
+            if UI.MenuOpen and MainWindow.Visible then
+                local dt = 0.033
+                t = t + dt
+                local th = getTheme()
+                for _, o in ipairs(Orbs) do
+                    local d = o.def
+                    local nx = d.x + math.sin(t * d.sx + d.ph) * 0.24
+                    local ny = d.y + math.cos(t * d.sy + d.ph) * 0.20
+                    o.frame.Position = UDim2.new(nx, 0, ny, 0)
+                    o.grad.Rotation = (t * 32 + d.ph * 45) % 360
+                end
+                for _, p in ipairs(Particles) do
+                    p.y = p.y + (th.dir * p.vy * dt)
+                    p.x = p.x + math.sin(t * 1.5 + p.ph) * 0.002 + p.vx * dt
+                    if p.y < -0.05 then p.y = 1.05; p.x = math.random()
+                    elseif p.y > 1.05 then p.y = -0.05; p.x = math.random() end
+                    if p.x < -0.05 then p.x = 1.05
+                    elseif p.x > 1.05 then p.x = -0.05 end
+                    p.frame.Position = UDim2.new(p.x, 0, p.y, 0)
+                end
+                task.wait(dt)
+            else
+                task.wait(0.25)
+            end
+        end
+    end)
 
-App.Janitor:Spawn(function()
-    while App.Alive() do
-        local pol, cap = Farm.GetStats()
-        local ratio = math.clamp(pol / cap, 0, 1)
-        local pct = math.floor(ratio * 100)
-        PollenPctLbl.Text = string.format("%s / %s  •  %d%%", formatNum(pol), formatNum(cap), pct)
-        Tween(PollenFill, T_SNAP, { Size = UDim2.new(ratio, 0, 1, 0) })
+    -- // POLLEN, STATUS & SESSION STATS LOOP
+    local STATE_LABELS = {
+        Idle = { "IDLE", Glass.Dim },
+        GoField = { "SKY DROP", Glass.Silver },
+        Collect = { "WALK FARM", Glass.Green },
+        Convert = { "HIVE", Glass.Amber },
+    }
 
-        local stInfo = STATE_LABELS[Farm.State] or STATE_LABELS.Idle
-        StatusLbl.Text = stInfo[1]
-        StatusDot.BackgroundColor3 = stInfo[2]
-        task.wait(0.30)
-    end
-end)
+    App.Janitor:Spawn(function()
+        while App.Alive() do
+            local pol, cap, honey, statsReady = Farm.GetStats()
+            if statsReady and App.StartHoney == nil then
+                App.StartHoney = honey
+            end
+            local ratio = math.clamp(pol / cap, 0, 1)
+            local pct = math.floor(ratio * 100)
+            PollenPctLbl.Text = string.format("%s / %s  •  %d%%", formatNum(pol), formatNum(cap), pct)
+            Tween(PollenFill, T_SNAP, { Size = UDim2.new(ratio, 0, 1, 0) })
+
+            local stInfo = STATE_LABELS[Farm.State] or STATE_LABELS.Idle
+            StatusLbl.Text = stInfo[1]
+            StatusDot.BackgroundColor3 = stInfo[2]
+
+            local elapsed = math.max(1, os.clock() - App.StartTime)
+            local gained = math.max(0, honey - (App.StartHoney or honey))
+            local perHour = (gained / elapsed) * 3600
+            SessionHoneyLbl.Text = "+" .. formatNum(gained) .. " Honey"
+            SessionRateLbl.Text = formatNum(perHour) .. " / hr"
+            SessionTimeLbl.Text = formatTime(elapsed)
+
+            task.wait(0.35)
+        end
+    end)
+end
