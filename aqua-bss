@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // aqumae dlc  |  Monochrome Liquid Glass + Animated Top-Right Active List
+-- // aqumae dlc  |  Semi-Matte Liquid Glass + Animated Top-Right Active HUD
 -- // =========================================================================
 
 if not game:IsLoaded() then
@@ -100,7 +100,7 @@ App.DefaultConfig = {
     EnableSpeed = false,
     WalkSpeed = 48,
     TweenSpeed = 72,
-    GlassTransparency = 0.16,
+    GlassTransparency = 0.42,
     ShowActiveHud = true,
 }
 
@@ -702,19 +702,20 @@ App.Janitor:Spawn(function()
 end)
 
 -- // -------------------------------------------------------------------------
--- // 5. MONOCHROME LIQUID GLASS UI + LADDER ACTIVE LIST + SMOOTH ANIMATIONS
+-- // 5. SEMI-MATTE LIQUID GLASS UI + TOP-RIGHT ACTIVE LIST
 -- // -------------------------------------------------------------------------
 for _, g in ipairs(PlayerGui:GetChildren()) do
     if g.Name == "AqumaeDLC_Gui" then pcall(function() g:Destroy() end) end
 end
 
 local Glass = {
-    Black = Color3.fromRGB(9, 10, 12),
-    Card = Color3.fromRGB(24, 27, 33),
+    MatteBase = Color3.fromRGB(16, 18, 22),
+    MatteCard = Color3.fromRGB(32, 36, 43),
+    MatteHover = Color3.fromRGB(44, 49, 58),
     White = Color3.fromRGB(244, 246, 250),
-    Silver = Color3.fromRGB(182, 188, 198),
-    Dim = Color3.fromRGB(112, 118, 128),
-    Off = Color3.fromRGB(38, 42, 49),
+    Silver = Color3.fromRGB(190, 196, 206),
+    Dim = Color3.fromRGB(122, 128, 138),
+    Off = Color3.fromRGB(52, 57, 66),
 }
 
 local function Tween(inst, info, props)
@@ -723,8 +724,8 @@ local function Tween(inst, info, props)
     return tw
 end
 
-local T_FAST = TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
-local T_MED = TweenInfo.new(0.28, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local T_SNAP = TweenInfo.new(0.16, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+local T_SMOOTH = TweenInfo.new(0.26, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
 
 local function Round(inst, r)
     local c = Instance.new("UICorner")
@@ -736,24 +737,24 @@ end
 local function Rim(inst, thick, trans, col)
     local s = Instance.new("UIStroke")
     s.Thickness = thick or 1
-    s.Transparency = trans or 0.65
+    s.Transparency = trans or 0.58
     s.Color = col or Glass.Silver
     s.Parent = inst
     return s
 end
 
-local function ApplySheen(inst, rot)
+local function ApplyMatteGlass(inst, rot)
     local g = Instance.new("UIGradient")
-    g.Rotation = rot or 25
+    g.Rotation = rot or 28
     g.Color = ColorSequence.new({
         ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(28, 31, 37)),
-        ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 11, 14)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(42, 46, 54)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 22, 27)),
     })
     g.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0.84),
+        NumberSequenceKeypoint.new(0, 0.88),
         NumberSequenceKeypoint.new(0.5, 0.96),
-        NumberSequenceKeypoint.new(1, 0.90),
+        NumberSequenceKeypoint.new(1, 0.92),
     })
     g.Parent = inst
     return g
@@ -768,36 +769,36 @@ ScreenGui.Parent = PlayerGui
 App.Janitor:Add(ScreenGui)
 
 -- ---------------------------------------------------------------------------
--- A) ALWAYS-ON TOP-RIGHT ACTIVE LIST (ступенькой по ширине текста + анимации)
+-- A) TOP-RIGHT ACTIVE HUD (полуматовая стеклянная панель + плавные анимации)
 -- ---------------------------------------------------------------------------
 local ActiveHud = Instance.new("Frame")
 ActiveHud.Name = "TopRightActiveHud"
 ActiveHud.AnchorPoint = Vector2.new(1, 0)
 ActiveHud.Position = UDim2.new(1, -18, 0, 18)
-ActiveHud.Size = UDim2.new(0, 226, 0, 0)
+ActiveHud.Size = UDim2.new(0, 232, 0, 0)
 ActiveHud.AutomaticSize = Enum.AutomaticSize.Y
-ActiveHud.BackgroundColor3 = Glass.Black
-ActiveHud.BackgroundTransparency = 0.22
+ActiveHud.BackgroundColor3 = Glass.MatteBase
+ActiveHud.BackgroundTransparency = 0.42
 ActiveHud.ZIndex = 20
 ActiveHud.Parent = ScreenGui
-Round(ActiveHud, 18)
+Round(ActiveHud, 20)
 Rim(ActiveHud, 1.1, 0.52, Glass.Silver)
-ApplySheen(ActiveHud, 32)
+ApplyMatteGlass(ActiveHud, 30)
 
 local HudPad = Instance.new("UIPadding")
-HudPad.PaddingTop = UDim.new(0, 12)
-HudPad.PaddingBottom = UDim.new(0, 12)
-HudPad.PaddingLeft = UDim.new(0, 14)
-HudPad.PaddingRight = UDim.new(0, 14)
+HudPad.PaddingTop = UDim.new(0, 14)
+HudPad.PaddingBottom = UDim.new(0, 14)
+HudPad.PaddingLeft = UDim.new(0, 16)
+HudPad.PaddingRight = UDim.new(0, 16)
 HudPad.Parent = ActiveHud
 
 local HudList = Instance.new("UIListLayout")
-HudList.Padding = UDim.new(0, 6)
+HudList.Padding = UDim.new(0, 8)
 HudList.HorizontalAlignment = Enum.HorizontalAlignment.Left
 HudList.Parent = ActiveHud
 
 local HudHeader = Instance.new("Frame")
-HudHeader.Size = UDim2.new(1, 0, 0, 22)
+HudHeader.Size = UDim2.new(1, 0, 0, 20)
 HudHeader.BackgroundTransparency = 1
 HudHeader.ZIndex = 21
 HudHeader.Parent = ActiveHud
@@ -808,7 +809,7 @@ HudTitle.BackgroundTransparency = 1
 HudTitle.Text = "ACTIVE"
 HudTitle.TextColor3 = Glass.Silver
 HudTitle.Font = Enum.Font.GothamBold
-HudTitle.TextSize = 11
+HudTitle.TextSize = 12
 HudTitle.TextXAlignment = Enum.TextXAlignment.Left
 HudTitle.ZIndex = 22
 HudTitle.Parent = HudHeader
@@ -820,7 +821,7 @@ HudBrand.BackgroundTransparency = 1
 HudBrand.Text = "aqumae dlc"
 HudBrand.TextColor3 = Glass.Dim
 HudBrand.Font = Enum.Font.GothamMedium
-HudBrand.TextSize = 11
+HudBrand.TextSize = 11.5
 HudBrand.TextXAlignment = Enum.TextXAlignment.Right
 HudBrand.ZIndex = 22
 HudBrand.Parent = HudHeader
@@ -828,7 +829,7 @@ HudBrand.Parent = HudHeader
 local HudDivider = Instance.new("Frame")
 HudDivider.Size = UDim2.new(1, 0, 0, 1)
 HudDivider.BackgroundColor3 = Glass.Silver
-HudDivider.BackgroundTransparency = 0.80
+HudDivider.BackgroundTransparency = 0.78
 HudDivider.BorderSizePixel = 0
 HudDivider.ZIndex = 21
 HudDivider.Parent = ActiveHud
@@ -841,8 +842,7 @@ HudItemsHolder.ZIndex = 21
 HudItemsHolder.Parent = ActiveHud
 
 local HudItemsLayout = Instance.new("UIListLayout")
-HudItemsLayout.Padding = UDim.new(0, 5)
-HudItemsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+HudItemsLayout.Padding = UDim.new(0, 6)
 HudItemsLayout.Parent = HudItemsHolder
 
 local lastHudSig = ""
@@ -853,19 +853,19 @@ local function RebuildActiveHud(force)
 
     local entries = {}
     if App.Config.AutoFarm then
-        table.insert(entries, { name = "AUTO FARM • " .. Farm.State, lit = true })
+        table.insert(entries, { text = "AUTO FARM • " .. Farm.State, lit = true })
     end
     if App.Config.AutoDig then
-        table.insert(entries, { name = "AUTO DIG", lit = true })
+        table.insert(entries, { text = "AUTO DIG", lit = true })
     end
     if App.Config.CollectTokens then
-        table.insert(entries, { name = "TOKENS", lit = true })
+        table.insert(entries, { text = "TOKENS", lit = true })
     end
     if App.Config.PopBubbles then
-        table.insert(entries, { name = "BUBBLES", lit = true })
+        table.insert(entries, { text = "BUBBLES", lit = true })
     end
     if App.Config.AutoSprinkler then
-        table.insert(entries, { name = "SPRINKLER", lit = true })
+        table.insert(entries, { text = "SPRINKLER", lit = true })
     end
     if App.Config.UseConvertersInField then
         local cList = {}
@@ -873,16 +873,16 @@ local function RebuildActiveHud(force)
         if App.Config.AutoHoneysuckle then table.insert(cList, "H") end
         if App.Config.AutoCoconut then table.insert(cList, "C") end
         local suffix = (#cList > 0) and (" • " .. table.concat(cList, "/")) or ""
-        table.insert(entries, { name = "CONVERTERS" .. suffix, lit = true })
+        table.insert(entries, { text = "CONVERTERS" .. suffix, lit = true })
     end
     if App.Config.EnableSpeed then
-        table.insert(entries, { name = "SPEED • " .. tostring(App.Config.WalkSpeed), lit = true })
+        table.insert(entries, { text = "SPEED • " .. tostring(App.Config.WalkSpeed), lit = true })
     end
-    table.insert(entries, { name = "PATTERN • " .. tostring(App.Config.Pattern), lit = false })
+    table.insert(entries, { text = "PATTERN • " .. tostring(App.Config.Pattern), lit = false })
 
     local sigParts = {}
     for _, item in ipairs(entries) do
-        table.insert(sigParts, item.name .. ":" .. tostring(item.lit))
+        table.insert(sigParts, item.text .. ":" .. tostring(item.lit))
     end
     local sig = table.concat(sigParts, "|")
     if not force and sig == lastHudSig then return end
@@ -894,55 +894,48 @@ local function RebuildActiveHud(force)
 
     for idx, item in ipairs(entries) do
         local row = Instance.new("Frame")
-        row.Size = UDim2.new(0, 0, 0, 24)
-        row.AutomaticSize = Enum.AutomaticSize.X
-        row.BackgroundColor3 = Glass.Card
+        row.Size = UDim2.new(1, 0, 0, 28)
+        row.BackgroundColor3 = Glass.MatteCard
         row.BackgroundTransparency = 1
         row.ZIndex = 22
         row.Parent = HudItemsHolder
-        Round(row, 8)
-
-        local rPad = Instance.new("UIPadding")
-        rPad.PaddingLeft = UDim.new(0, 9)
-        rPad.PaddingRight = UDim.new(0, 12)
-        rPad.Parent = row
+        Round(row, 10)
 
         local dot = Instance.new("Frame")
-        dot.Size = UDim2.new(0, 6, 0, 6)
-        dot.Position = UDim2.new(0, 0, 0.5, -3)
+        dot.Size = UDim2.new(0, 7, 0, 7)
+        dot.Position = UDim2.new(0, 11, 0.5, -3)
         dot.BackgroundColor3 = item.lit and Glass.White or Glass.Dim
         dot.BackgroundTransparency = 1
         dot.ZIndex = 23
         dot.Parent = row
-        Round(dot, 3)
+        Round(dot, 4)
 
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(0, 0, 1, 0)
-        lbl.AutomaticSize = Enum.AutomaticSize.X
-        lbl.Position = UDim2.new(0, 12, 0, 0)
+        lbl.Size = UDim2.new(1, -30, 1, 0)
+        lbl.Position = UDim2.new(0, 24, 0, 0)
         lbl.BackgroundTransparency = 1
-        lbl.Text = item.name
+        lbl.Text = item.text
         lbl.TextColor3 = item.lit and Glass.White or Glass.Silver
         lbl.TextTransparency = 1
         lbl.Font = Enum.Font.GothamMedium
-        lbl.TextSize = 11.5
+        lbl.TextSize = 12
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.ZIndex = 23
         lbl.Parent = row
 
-        local targetBg = item.lit and 0.44 or 0.72
+        local targetBg = item.lit and 0.42 or 0.65
         App.Janitor:Spawn(function()
-            task.wait((idx - 1) * 0.025)
+            task.wait((idx - 1) * 0.02)
             if not row.Parent then return end
-            Tween(row, T_MED, { BackgroundTransparency = targetBg })
-            Tween(dot, T_MED, { BackgroundTransparency = 0 })
-            Tween(lbl, T_MED, { TextTransparency = 0 })
+            Tween(row, T_SMOOTH, { BackgroundTransparency = targetBg })
+            Tween(dot, T_SMOOTH, { BackgroundTransparency = 0 })
+            Tween(lbl, T_SMOOTH, { TextTransparency = 0 })
         end)
     end
 end
 
 -- ---------------------------------------------------------------------------
--- B) MAIN FLOATING LIQUID GLASS WINDOW (без аватарки, чистый заголовок + анимации)
+-- B) MAIN SEMI-MATTE LIQUID GLASS WINDOW
 -- ---------------------------------------------------------------------------
 local RootOverlay = Instance.new("Frame")
 RootOverlay.Name = "AqumaeMainDock"
@@ -957,14 +950,14 @@ local PillHeader = Instance.new("Frame")
 PillHeader.Name = "BrandPill"
 PillHeader.AnchorPoint = Vector2.new(0.5, 0)
 PillHeader.Position = UDim2.new(0.5, 0, 0, 0)
-PillHeader.Size = UDim2.new(0, 196, 0, 46)
-PillHeader.BackgroundColor3 = Glass.Black
-PillHeader.BackgroundTransparency = 0.16
+PillHeader.Size = UDim2.new(0, 196, 0, 44)
+PillHeader.BackgroundColor3 = Glass.MatteBase
+PillHeader.BackgroundTransparency = 0.38
 PillHeader.ZIndex = 6
 PillHeader.Parent = RootOverlay
-Round(PillHeader, 23)
-Rim(PillHeader, 1.2, 0.45, Glass.White)
-ApplySheen(PillHeader, 20)
+Round(PillHeader, 22)
+Rim(PillHeader, 1.1, 0.50, Glass.Silver)
+ApplyMatteGlass(PillHeader, 22)
 
 local BrandTitle = Instance.new("TextLabel")
 BrandTitle.Size = UDim2.new(1, 0, 1, 0)
@@ -972,23 +965,23 @@ BrandTitle.BackgroundTransparency = 1
 BrandTitle.Text = "aqumae dlc"
 BrandTitle.TextColor3 = Glass.White
 BrandTitle.Font = Enum.Font.GothamBold
-BrandTitle.TextSize = 16.5
+BrandTitle.TextSize = 16
 BrandTitle.TextXAlignment = Enum.TextXAlignment.Center
 BrandTitle.ZIndex = 7
 BrandTitle.Parent = PillHeader
 
 local GlassIsland = Instance.new("Frame")
 GlassIsland.Name = "GlassControlIsland"
-GlassIsland.Position = UDim2.new(0, 0, 0, 60)
-GlassIsland.Size = UDim2.new(1, 0, 1, -60)
-GlassIsland.BackgroundColor3 = Glass.Black
-GlassIsland.BackgroundTransparency = tonumber(App.Config.GlassTransparency) or 0.16
+GlassIsland.Position = UDim2.new(0, 0, 0, 58)
+GlassIsland.Size = UDim2.new(1, 0, 1, -58)
+GlassIsland.BackgroundColor3 = Glass.MatteBase
+GlassIsland.BackgroundTransparency = tonumber(App.Config.GlassTransparency) or 0.42
 GlassIsland.ClipsDescendants = true
 GlassIsland.ZIndex = 6
 GlassIsland.Parent = RootOverlay
 Round(GlassIsland, 24)
-Rim(GlassIsland, 1.2, 0.50, Glass.Silver)
-ApplySheen(GlassIsland, 35)
+Rim(GlassIsland, 1.1, 0.55, Glass.Silver)
+ApplyMatteGlass(GlassIsland, 35)
 
 local PollenArea = Instance.new("Frame")
 PollenArea.Position = UDim2.new(0, 18, 1, -46)
@@ -1023,8 +1016,8 @@ PollenPctLbl.Parent = PollenArea
 local PollenTrack = Instance.new("Frame")
 PollenTrack.Position = UDim2.new(0, 0, 0, 18)
 PollenTrack.Size = UDim2.new(1, 0, 0, 8)
-PollenTrack.BackgroundColor3 = Glass.Card
-PollenTrack.BackgroundTransparency = 0.25
+PollenTrack.BackgroundColor3 = Glass.MatteCard
+PollenTrack.BackgroundTransparency = 0.45
 PollenTrack.ZIndex = 8
 PollenTrack.Parent = PollenArea
 Round(PollenTrack, 4)
@@ -1080,8 +1073,8 @@ local function CreatePage(name)
 
     local btn = Instance.new("TextButton")
     btn.Size = UDim2.new(0, 88, 1, 0)
-    btn.BackgroundColor3 = Glass.Card
-    btn.BackgroundTransparency = 0.55
+    btn.BackgroundColor3 = Glass.MatteCard
+    btn.BackgroundTransparency = 0.62
     btn.Text = name
     btn.TextColor3 = Glass.Dim
     btn.Font = Enum.Font.GothamBold
@@ -1089,19 +1082,31 @@ local function CreatePage(name)
     btn.ZIndex = 8
     btn.Parent = TabBar
     Round(btn, 10)
-    local st = Rim(btn, 1, 0.78, Glass.Silver)
+    local st = Rim(btn, 1, 0.75, Glass.Silver)
     TabBtns[name] = { btn = btn, stroke = st }
+
+    btn.MouseEnter:Connect(function()
+        if not Pages[name].Visible then
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.48 })
+        end
+    end)
+    btn.MouseLeave:Connect(function()
+        if not Pages[name].Visible then
+            Tween(btn, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.62 })
+        end
+    end)
 
     btn.MouseButton1Click:Connect(function()
         for k, p in pairs(Pages) do
             local act = (k == name)
             p.Visible = act
-            Tween(TabBtns[k].btn, T_FAST, {
+            Tween(TabBtns[k].btn, T_SNAP, {
                 TextColor3 = act and Glass.White or Glass.Dim,
-                BackgroundTransparency = act and 0.22 or 0.60,
+                BackgroundColor3 = act and Glass.MatteHover or Glass.MatteCard,
+                BackgroundTransparency = act and 0.36 or 0.62,
             })
-            Tween(TabBtns[k].stroke, T_FAST, {
-                Transparency = act and 0.40 or 0.80,
+            Tween(TabBtns[k].stroke, T_SNAP, {
+                Transparency = act and 0.45 or 0.78,
             })
         end
     end)
@@ -1112,14 +1117,14 @@ end
 local function AddToggle(page, label, key, onChange)
     local row = Instance.new("TextButton")
     row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.Card
-    row.BackgroundTransparency = 0.34
+    row.BackgroundColor3 = Glass.MatteCard
+    row.BackgroundTransparency = 0.45
     row.Text = ""
     row.AutoButtonColor = false
     row.ZIndex = 8
     row.Parent = page
     Round(row, 14)
-    Rim(row, 1, 0.72, Glass.Silver)
+    local rowRim = Rim(row, 1, 0.70, Glass.Silver)
 
     local lbl = Instance.new("TextLabel")
     lbl.Size = UDim2.new(1, -68, 1, 0)
@@ -1144,18 +1149,27 @@ local function AddToggle(page, label, key, onChange)
     local knob = Instance.new("Frame")
     knob.Size = UDim2.new(0, 16, 0, 16)
     knob.Position = App.Config[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
-    knob.BackgroundColor3 = App.Config[key] and Glass.Black or Glass.White
+    knob.BackgroundColor3 = App.Config[key] and Glass.MatteBase or Glass.White
     knob.ZIndex = 10
     knob.Parent = pill
     Round(knob, 8)
 
+    row.MouseEnter:Connect(function()
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.36 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.52 })
+    end)
+    row.MouseLeave:Connect(function()
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.45 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.70 })
+    end)
+
     row.MouseButton1Click:Connect(function()
         App.Config[key] = not App.Config[key]
         local on = App.Config[key]
-        Tween(pill, T_FAST, { BackgroundColor3 = on and Glass.Silver or Glass.Off })
-        Tween(knob, T_FAST, {
+        Tween(pill, T_SNAP, { BackgroundColor3 = on and Glass.Silver or Glass.Off })
+        Tween(knob, T_SNAP, {
             Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8),
-            BackgroundColor3 = on and Glass.Black or Glass.White,
+            BackgroundColor3 = on and Glass.MatteBase or Glass.White,
         })
         App.SaveConfig()
         RebuildActiveHud(false)
@@ -1166,14 +1180,14 @@ end
 local function AddCycle(page, label, options, key, onChange)
     local row = Instance.new("TextButton")
     row.Size = UDim2.new(1, 0, 0, 42)
-    row.BackgroundColor3 = Glass.Card
-    row.BackgroundTransparency = 0.34
+    row.BackgroundColor3 = Glass.MatteCard
+    row.BackgroundTransparency = 0.45
     row.Text = ""
     row.AutoButtonColor = false
     row.ZIndex = 8
     row.Parent = page
     Round(row, 14)
-    Rim(row, 1, 0.72, Glass.Silver)
+    local rowRim = Rim(row, 1, 0.70, Glass.Silver)
 
     local lbl = Instance.new("TextLabel")
     lbl.Size = UDim2.new(1, -28, 1, 0)
@@ -1192,14 +1206,23 @@ local function AddCycle(page, label, options, key, onChange)
         if v == App.Config[key] then idx = i break end
     end
 
+    row.MouseEnter:Connect(function()
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteHover, BackgroundTransparency = 0.36 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.52 })
+    end)
+    row.MouseLeave:Connect(function()
+        Tween(row, T_SNAP, { BackgroundColor3 = Glass.MatteCard, BackgroundTransparency = 0.45 })
+        Tween(rowRim, T_SNAP, { Transparency = 0.70 })
+    end)
+
     row.MouseButton1Click:Connect(function()
         idx = (idx % #options) + 1
         App.Config[key] = options[idx]
         lbl.Text = label .. "  •  " .. tostring(App.Config[key])
-        Tween(row, T_FAST, { BackgroundTransparency = 0.16 })
+        Tween(row, T_SNAP, { BackgroundTransparency = 0.28 })
         App.Janitor:Spawn(function()
-            task.wait(0.09)
-            if row.Parent then Tween(row, T_FAST, { BackgroundTransparency = 0.34 }) end
+            task.wait(0.1)
+            if row.Parent then Tween(row, T_SNAP, { BackgroundTransparency = 0.45 }) end
         end)
         App.SaveConfig()
         RebuildActiveHud(false)
@@ -1214,8 +1237,9 @@ local pHud = CreatePage("GLASS")
 
 Pages.FARM.Visible = true
 TabBtns.FARM.btn.TextColor3 = Glass.White
-TabBtns.FARM.btn.BackgroundTransparency = 0.22
-TabBtns.FARM.stroke.Transparency = 0.40
+TabBtns.FARM.btn.BackgroundColor3 = Glass.MatteHover
+TabBtns.FARM.btn.BackgroundTransparency = 0.36
+TabBtns.FARM.stroke.Transparency = 0.45
 
 AddToggle(pMain, "AUTO FARM", "AutoFarm", function(v)
     if v then
@@ -1245,8 +1269,8 @@ AddCycle(pMove, "WALKSPEED", { 32, 48, 64, 80 }, "WalkSpeed")
 AddCycle(pMove, "TWEEN SPEED", { 50, 65, 72, 88 }, "TweenSpeed")
 
 AddToggle(pHud, "TOP-RIGHT ACTIVE HUD", "ShowActiveHud")
-AddCycle(pHud, "GLASS OPACITY", { 0.08, 0.16, 0.26, 0.38 }, "GlassTransparency", function(val)
-    Tween(GlassIsland, T_MED, { BackgroundTransparency = val })
+AddCycle(pHud, "GLASS OPACITY", { 0.34, 0.42, 0.50, 0.58 }, "GlassTransparency", function(val)
+    Tween(GlassIsland, T_SMOOTH, { BackgroundTransparency = val })
 end)
 
 local dragging, dragStart, startPos = false, nil, nil
@@ -1278,10 +1302,10 @@ UserInputService.InputBegan:Connect(function(inp, gp)
         menuOpen = not menuOpen
         if menuOpen then
             RootOverlay.Visible = true
-            RootOverlay.Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 18)
-            Tween(RootOverlay, T_MED, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 0) })
+            RootOverlay.Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 16)
+            Tween(RootOverlay, T_SMOOTH, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 0) })
         else
-            local tw = Tween(RootOverlay, T_FAST, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 18) })
+            local tw = Tween(RootOverlay, T_SNAP, { Position = UDim2.new(RootOverlay.Position.X.Scale, RootOverlay.Position.X.Offset, 0.5, 16) })
             tw.Completed:Connect(function()
                 if not menuOpen then RootOverlay.Visible = false end
             end)
@@ -1297,7 +1321,7 @@ App.Janitor:Spawn(function()
         local ratio = math.clamp(pol / cap, 0, 1)
         local pct = math.floor(ratio * 100)
         PollenPctLbl.Text = string.format("%d%%", pct)
-        Tween(PollenFill, T_FAST, { Size = UDim2.new(ratio, 0, 1, 0) })
+        Tween(PollenFill, T_SNAP, { Size = UDim2.new(ratio, 0, 1, 0) })
         RebuildActiveHud(false)
         task.wait(0.35)
     end
