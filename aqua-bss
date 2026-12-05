@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // AQUA OS v8.2  |  Targeted Bugfix Release over v8.1 (Xeno, Single File)
+-- // aqumae dlc  |  Clean Monochrome Liquid Glass + Top-Right Active HUD
 -- // =========================================================================
 
 if not game:IsLoaded() then
@@ -7,379 +7,187 @@ if not game:IsLoaded() then
 end
 
 local env = (type(getgenv) == "function" and getgenv()) or _G
-
--- // -------------------------------------------------------------------------
--- // MODULE 1: CORE (Cleanup first, Janitor, Logger, Config)
--- // -------------------------------------------------------------------------
-local Core = {}
-
-if type(env.AquaOS_Cleanup) == "function" then
-    pcall(env.AquaOS_Cleanup)
+if type(env.AqumaeDLC_Cleanup) == "function" then
+    pcall(env.AqumaeDLC_Cleanup)
 end
 
-env.AquaOS_RunId = (tonumber(env.AquaOS_RunId) or 0) + 1
-local RUN_ID = env.AquaOS_RunId
+env.AqumaeDLC_RunId = (tonumber(env.AqumaeDLC_RunId) or 0) + 1
+local RUN_ID = env.AqumaeDLC_RunId
 
-function Core.Alive()
-    return env.AquaOS_RunId == RUN_ID
-end
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
 
-local function CreateJanitor()
-    local j = { _tasks = {}, _cleaned = false }
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-    function j:Add(taskItem, cleanupType)
-        if self._cleaned or taskItem == nil then
-            if typeof(taskItem) == "thread" then
-                pcall(task.cancel, taskItem)
-            elseif typeof(taskItem) == "RBXScriptConnection" then
-                pcall(function() taskItem:Disconnect() end)
-            elseif typeof(taskItem) == "Instance" then
-                pcall(function() taskItem:Destroy() end)
-            elseif type(taskItem) == "function" then
-                pcall(taskItem)
-            end
-            return taskItem
+-- // -------------------------------------------------------------------------
+-- // 1. LIFECYCLE & CONFIG
+-- // -------------------------------------------------------------------------
+local App = {
+    Alive = function()
+        return env.AqumaeDLC_RunId == RUN_ID
+    end,
+    Janitor = {},
+    Logs = {},
+    LogListeners = {},
+}
+
+local function destroySafe(item)
+    if typeof(item) == "thread" then
+        if coroutine.running() ~= item and coroutine.status(item) ~= "dead" then
+            pcall(task.cancel, item)
         end
-        table.insert(self._tasks, { item = taskItem, kind = cleanupType })
+    elseif typeof(item) == "RBXScriptConnection" then
+        pcall(function() item:Disconnect() end)
+    elseif typeof(item) == "Instance" then
+        pcall(function()
+            if item.Parent then item:Destroy() end
+        end)
+    elseif type(item) == "function" then
+        pcall(item)
+    end
+end
+
+function App.Janitor:Add(taskItem)
+    if not App.Alive() then
+        destroySafe(taskItem)
         return taskItem
     end
-
-    function j:Spawn(fn, ...)
-        local args = { ... }
-        local th = task.spawn(function()
-            fn(table.unpack(args))
-        end)
-        self:Add(th, "thread")
-        return th
-    end
-
-    function j:Cleanup()
-        if self._cleaned then return end
-        self._cleaned = true
-        for i = #self._tasks, 1, -1 do
-            local entry = self._tasks[i]
-            local item = entry.item
-            local kind = entry.kind or typeof(item)
-            if kind == "thread" or typeof(item) == "thread" then
-                if coroutine.running() ~= item then
-                    pcall(task.cancel, item)
-                end
-            elseif kind == "RBXScriptConnection" or typeof(item) == "RBXScriptConnection" then
-                pcall(function() item:Disconnect() end)
-            elseif kind == "Instance" or typeof(item) == "Instance" then
-                pcall(function()
-                    if item and item.Parent then
-                        item:Destroy()
-                    end
-                end)
-            elseif kind == "function" or type(item) == "function" then
-                pcall(item)
-            end
-        end
-        table.clear(self._tasks)
-    end
-
-    return j
+    table.insert(self, taskItem)
+    return taskItem
 end
 
-Core.Janitor = CreateJanitor()
-env.AquaOS_Cleanup = function()
-    Core.Janitor:Cleanup()
+function App.Janitor:Spawn(fn, ...)
+    local args = { ... }
+    local th = task.spawn(function()
+        fn(table.unpack(args))
+    end)
+    return self:Add(th)
 end
 
-Core.Logs = {}
-Core.LogListeners = {}
-local _logRateMap = {}
-
-function Core.AddLogListener(fn)
-    table.insert(Core.LogListeners, fn)
-end
-
-function Core.ClearLogs()
-    table.clear(Core.Logs)
-    for _, fn in ipairs(Core.LogListeners) do
-        pcall(fn)
+function App.Janitor:Cleanup()
+    for i = #self, 1, -1 do
+        local item = self[i]
+        self[i] = nil
+        destroySafe(item)
     end
 end
 
-function Core.Log(level, msg, rateSec)
-    local text = tostring(msg or "")
-    local key = tostring(level) .. ":" .. text
-    local now = os.clock()
-    if rateSec and rateSec > 0 then
-        local last = _logRateMap[key]
-        if last and (now - last) < rateSec then
-            return
-        end
-        _logRateMap[key] = now
+env.AqumaeDLC_Cleanup = function()
+    App.Janitor:Cleanup()
+end
+
+function App.Log(level, msg)
+    local entry = string.format("[%s] [%s] %s", os.date("%H:%M:%S"), tostring(level or "INFO"), tostring(msg or ""))
+    table.insert(App.Logs, 1, entry)
+    if #App.Logs > 80 then
+        table.remove(App.Logs)
     end
-
-    local entry = {
-        time = os.date("%H:%M:%S"),
-        clock = now,
-        level = tostring(level or "INFO"),
-        msg = text,
-        formatted = string.format("[%s] [%s] %s", os.date("%H:%M:%S"), tostring(level or "INFO"), text),
-    }
-
-    table.insert(Core.Logs, 1, entry)
-    if #Core.Logs > 50 then
-        table.remove(Core.Logs)
+    if level == "WARN" or level == "ERR" then
+        warn("[aqumae dlc] " .. tostring(msg))
     end
-
-    if entry.level == "WARN" or entry.level == "ERR" then
-        warn("[AQUA OS v8.2] " .. text)
-    end
-
-    for _, fn in ipairs(Core.LogListeners) do
+    for _, fn in ipairs(App.LogListeners) do
         pcall(fn, entry)
     end
 end
 
-Core.Janitor:Spawn(function()
-    while Core.Alive() do
-        task.wait(60)
-        if not Core.Alive() then break end
-        local okPurge, errPurge = pcall(function()
-            local now = os.clock()
-            for k, ts in pairs(_logRateMap) do
-                if (now - ts) > 120 then
-                    _logRateMap[k] = nil
-                end
-            end
-        end)
-        if not okPurge then
-            Core.Log("ERR", "Ошибка очистки _logRateMap: " .. tostring(errPurge), 10)
-        end
-    end
-end)
+local CONFIG_FILE = "aqumae_dlc_config.json"
 
-local CONFIG_FILE = "aqua_os_v8_config.json"
-
-Core.DefaultConfig = {
+App.DefaultConfig = {
     DryRun = false,
     AutoFarm = false,
-    SelectedField = "Pine Tree Forest",
-    Pattern = "Snake", -- "Snake", "Spiral", "Orbit"
-    AutoClaimHive = true,
+    SelectedField = "Blue Flower Field",
+    Pattern = "DenseSnake",
     CollectTokens = true,
     PopBubbles = true,
     AutoSprinkler = true,
     AutoDig = true,
-    DigInterval = 0.65,
-    AutoMicro = false,
-    AutoHoneysuckle = false,
-    AutoCoconut = false,
-    AutoBuffs = false,
-    ConvertAt = 95,
+    DigInterval = 0.28,
 
-    FarmPuffshrooms = false,
-    MaxPuffLvl = 12,
-    KillWerewolf = false,
-    KillSpider = false,
-    KillMantis = false,
-    KillScorpion = false,
-    KillKingBeetle = false,
-    KillTunnelBear = false,
-    HoverHeight = 13,
-
-    AutoClock = true,
-    AutoDispensers = true,
-    AutoPasses = true,
-    AutoBeesmasToys = true,
-    AutoPlanters = false,
+    ConvertAt = 85,
+    UseConvertersInField = true,
+    AutoMicro = true,
+    AutoHoneysuckle = true,
+    AutoCoconut = true,
+    HiveConvertFallback = true,
 
     EnableSpeed = false,
     WalkSpeed = 48,
-    JumpPower = 50,
-    TweenSpeed = 60,
-    GlassPercent = 16,
-    FpsBoost = false,
+    TweenSpeed = 72,
+    GlassTransparency = 0.16,
+    ShowActiveHud = true,
 }
 
-Core.Config = {}
-for k, v in pairs(Core.DefaultConfig) do
-    Core.Config[k] = v
+App.Config = {}
+for k, v in pairs(App.DefaultConfig) do
+    App.Config[k] = v
 end
 
-local function ShallowCopy(src)
-    local out = {}
-    for k, v in pairs(src) do
-        out[k] = v
-    end
-    return out
-end
-
-env.AquaOS_Config = ShallowCopy(Core.Config)
-
-function Core.SaveConfig()
+function App.SaveConfig()
     if type(writefile) ~= "function" then
-        Core.Log("WARN", "writefile недоступен в экзекьюторе; конфиг не сохранён на диск", 10)
         return false
     end
-    local HttpService = game:GetService("HttpService")
-    local okEncode, encoded = pcall(function()
-        return HttpService:JSONEncode(Core.Config)
+    local ok, encoded = pcall(function()
+        return HttpService:JSONEncode(App.Config)
     end)
-    if not okEncode or not encoded then
-        Core.Log("ERR", "Ошибка сериализации конфига в JSON", 5)
+    if not ok or type(encoded) ~= "string" then
         return false
     end
-    local okWrite, errWrite = pcall(function()
+    return pcall(function()
         writefile(CONFIG_FILE, encoded)
     end)
-    if not okWrite then
-        Core.Log("ERR", "Ошибка записи конфига: " .. tostring(errWrite), 5)
-        return false
-    end
-    Core.Log("INFO", "Конфиг сохранён в " .. CONFIG_FILE, 5)
-    return true
 end
 
-function Core.LoadConfig()
+function App.LoadConfig()
     if type(readfile) ~= "function" or (type(isfile) == "function" and not isfile(CONFIG_FILE)) then
-        return false
+        return
     end
-    local okRead, raw = pcall(function()
-        return readfile(CONFIG_FILE)
-    end)
+    local okRead, raw = pcall(readfile, CONFIG_FILE)
     if not okRead or type(raw) ~= "string" or raw == "" then
-        return false
+        return
     end
-    local HttpService = game:GetService("HttpService")
-    local okDecode, decoded = pcall(function()
+    local okDec, decoded = pcall(function()
         return HttpService:JSONDecode(raw)
     end)
-    if not okDecode or type(decoded) ~= "table" then
-        Core.Log("WARN", "Повреждён файл конфига; использованы значения по умолчанию", 10)
-        return false
+    if not okDec or type(decoded) ~= "table" then
+        return
     end
-    for k, defaultVal in pairs(Core.DefaultConfig) do
-        if k ~= "AutoFarm" and k ~= "EnableSpeed" and decoded[k] ~= nil and type(decoded[k]) == type(defaultVal) then
-            Core.Config[k] = decoded[k]
+    for k, defVal in pairs(App.DefaultConfig) do
+        if k ~= "AutoFarm" and k ~= "EnableSpeed" and decoded[k] ~= nil and type(decoded[k]) == type(defVal) then
+            App.Config[k] = decoded[k]
         end
     end
-    Core.Config.AutoFarm = false
-    Core.Config.EnableSpeed = false
-    env.AquaOS_Config = ShallowCopy(Core.Config)
-    Core.Log("INFO", "Конфиг загружен из " .. CONFIG_FILE, 10)
-    return true
 end
 
-Core.LoadConfig()
+App.LoadConfig()
 
 -- // -------------------------------------------------------------------------
--- // MODULE 2: RESOLVER (Cached resolution, 30s retry, UI status & disable)
+-- // 2. RESOLVER & REMOTES
 -- // -------------------------------------------------------------------------
-local Resolver = {}
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Resolver = { Cache = {} }
 
-local LocalPlayer = Players.LocalPlayer
-
--- ASSUMPTION: Standard BSS folder/remote/model names; verify exact paths & arguments in Dex.
-local CANDIDATES = {
-    EventsFolder = {
-        kind = "instance",
-        paths = { "ReplicatedStorage.Events", "ReplicatedStorage.Remotes" },
-    },
-    ToolCollect = {
-        kind = "remote",
-        paths = { "ReplicatedStorage.Events.ToolCollect", "ReplicatedStorage.Remotes.ToolCollect" },
-        names = { "ToolCollect", "ToolUse" },
-    },
-    PlayerActivesCommand = {
-        kind = "remote",
-        paths = { "ReplicatedStorage.Events.PlayerActivesCommand", "ReplicatedStorage.Remotes.PlayerActivesCommand" },
-        names = { "PlayerActivesCommand", "PlayerActiveCommand" },
-    },
-    PlayerHiveCommand = {
-        kind = "remote",
-        paths = { "ReplicatedStorage.Events.PlayerHiveCommand", "ReplicatedStorage.Remotes.PlayerHiveCommand" },
-        names = { "PlayerHiveCommand" },
-    },
-    ClaimHive = {
-        kind = "remote",
-        paths = { "ReplicatedStorage.Events.ClaimHive", "ReplicatedStorage.Remotes.ClaimHive" },
-        names = { "ClaimHive" },
-    },
-    ToyEvent = {
-        kind = "remote",
-        paths = { "ReplicatedStorage.Events.ToyEvent", "ReplicatedStorage.Remotes.ToyEvent" },
-        names = { "ToyEvent" },
-    },
-    Honeycombs = {
-        kind = "instance",
-        paths = { "Workspace.Honeycombs" },
-    },
-    FlowerZones = {
-        kind = "instance",
-        paths = { "Workspace.FlowerZones" },
-    },
-    Collectibles = {
-        kind = "instance",
-        paths = { "Workspace.Collectibles" },
-    },
-    Particles = {
-        kind = "instance",
-        paths = { "Workspace.Particles" },
-    },
-    Monsters = {
-        kind = "instance",
-        paths = { "Workspace.Monsters" },
-    },
-    ToysFolder = {
-        kind = "instance",
-        paths = { "Workspace.Toys" },
-    },
-    PuffshroomsFolder = {
-        kind = "instance",
-        paths = { "Workspace.Happenings.Puffshrooms" },
-    },
-    CoreStats = {
-        kind = "instance",
-        paths = { "LocalPlayer.CoreStats" },
-    },
+local PATHS = {
+    ToolCollect = { "ReplicatedStorage.Events.ToolCollect", "ReplicatedStorage.Remotes.ToolCollect" },
+    PlayerActivesCommand = { "ReplicatedStorage.Events.PlayerActivesCommand", "ReplicatedStorage.Remotes.PlayerActivesCommand" },
+    PlayerHiveCommand = { "ReplicatedStorage.Events.PlayerHiveCommand", "ReplicatedStorage.Remotes.PlayerHiveCommand" },
+    Honeycombs = { "Workspace.Honeycombs" },
+    FlowerZones = { "Workspace.FlowerZones" },
+    Collectibles = { "Workspace.Collectibles" },
+    Particles = { "Workspace.Particles" },
+    CoreStats = { "LocalPlayer.CoreStats" },
 }
 
-Resolver.Entries = {}
-Resolver.Listeners = {}
-Resolver._onConfigMutated = nil
-
-function Resolver.AddListener(fn)
-    table.insert(Resolver.Listeners, fn)
-end
-
-function Resolver.SetConfigMutatedCallback(fn)
-    Resolver._onConfigMutated = fn
-end
-
-local function NotifyConfigMutated()
-    if type(Resolver._onConfigMutated) == "function" then
-        pcall(Resolver._onConfigMutated)
-    end
-end
-
-local function NotifyResolverListeners()
-    for _, fn in ipairs(Resolver.Listeners) do
-        pcall(fn, Resolver.Entries)
-    end
-end
-
-local function ResolveDotPath(dotPath)
-    local parts = string.split(dotPath, ".")
+local function ResolvePath(dotPath)
     local cur = nil
-    for i, seg in ipairs(parts) do
+    for i, seg in ipairs(string.split(dotPath, ".")) do
         if i == 1 then
-            if seg == "Workspace" then
-                cur = workspace
-            elseif seg == "ReplicatedStorage" then
-                cur = ReplicatedStorage
-            elseif seg == "LocalPlayer" then
-                cur = LocalPlayer
-            else
-                cur = game:FindFirstChild(seg)
-            end
+            if seg == "Workspace" then cur = workspace
+            elseif seg == "ReplicatedStorage" then cur = ReplicatedStorage
+            elseif seg == "LocalPlayer" then cur = LocalPlayer
+            else cur = game:FindFirstChild(seg) end
         else
             if not cur then return nil end
             cur = cur:FindFirstChild(seg)
@@ -388,946 +196,282 @@ local function ResolveDotPath(dotPath)
     return cur
 end
 
-local function FindRemoteByNames(names)
-    if not names then return nil end
-    local searchRoots = {}
-    local evFolder = ReplicatedStorage:FindFirstChild("Events")
-    local remFolder = ReplicatedStorage:FindFirstChild("Remotes")
-    if evFolder then table.insert(searchRoots, evFolder) end
-    if remFolder then table.insert(searchRoots, remFolder) end
-    table.insert(searchRoots, ReplicatedStorage)
+local function isRemoteObject(obj)
+    return obj and (obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction"))
+end
 
-    for _, root in ipairs(searchRoots) do
-        for _, child in ipairs(root:GetDescendants()) do
-            if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
-                for _, candName in ipairs(names) do
-                    if child.Name == candName then
-                        return child
+function Resolver.Get(key, force)
+    local rec = Resolver.Cache[key]
+    local now = os.clock()
+    if rec and rec.obj and rec.obj.Parent and not force then
+        return rec.obj
+    end
+    if rec and not force and (now - rec.lastTry) < 15 then
+        return rec.obj
+    end
+
+    local found = nil
+    for _, p in ipairs(PATHS[key] or {}) do
+        local obj = ResolvePath(p)
+        if obj then
+            found = obj
+            break
+        end
+    end
+
+    if not found then
+        local roots = {
+            ReplicatedStorage:FindFirstChild("Events"),
+            ReplicatedStorage:FindFirstChild("Remotes"),
+            ReplicatedStorage,
+        }
+        for _, root in ipairs(roots) do
+            if root then
+                for _, d in ipairs(root:GetDescendants()) do
+                    if isRemoteObject(d) and d.Name == key then
+                        found = d
+                        break
                     end
                 end
             end
+            if found then break end
         end
     end
-    return nil
+
+    Resolver.Cache[key] = { obj = found, lastTry = now }
+    return found
 end
 
-local function ApplyMissingModuleDisable(key)
-    local cfg = Core.Config
-    local changed = false
-    if key == "ToolCollect" and cfg.AutoDig then
-        cfg.AutoDig = false
-        changed = true
-        Core.Log("WARN", "Модуль AutoDig выключен: не найден ToolCollect", 5)
-    elseif key == "PlayerHiveCommand" and cfg.AutoFarm then
-        Core.Log("WARN", "Внимание: не найден PlayerHiveCommand; конвертация может не работать", 5)
-    elseif key == "ClaimHive" and cfg.AutoClaimHive then
-        cfg.AutoClaimHive = false
-        changed = true
-        Core.Log("WARN", "Модуль AutoClaimHive выключен: не найден ClaimHive", 5)
-    elseif key == "ToyEvent" and (cfg.AutoClock or cfg.AutoDispensers or cfg.AutoPasses or cfg.AutoBeesmasToys) then
-        cfg.AutoClock = false
-        cfg.AutoDispensers = false
-        cfg.AutoPasses = false
-        cfg.AutoBeesmasToys = false
-        changed = true
-        Core.Log("WARN", "Диспенсеры/игрушки выключены: не найден ToyEvent", 5)
-    elseif key == "PuffshroomsFolder" and cfg.FarmPuffshrooms then
-        cfg.FarmPuffshrooms = false
-        changed = true
-        Core.Log("WARN", "Модуль FarmPuffshrooms выключен: не найден Workspace.Happenings.Puffshrooms", 5)
-    end
-    if changed then
-        NotifyConfigMutated()
-    end
-end
+local Remotes = { LastFire = {}, ErrCount = {} }
 
-function Resolver.ResolveOne(key, force)
-    local entry = Resolver.Entries[key]
-    if not entry then
-        entry = {
-            key = key,
-            kind = CANDIDATES[key] and CANDIDATES[key].kind or "instance",
-            object = nil,
-            resolved = false,
-            statusText = "не найден: " .. key,
-            lastTry = 0,
-            lastOk = 0,
-        }
-        Resolver.Entries[key] = entry
-    end
-
+function Remotes.Fire(key, interval, rateKey, ...)
+    local rk = tostring(rateKey or key)
     local now = os.clock()
-    if entry.resolved and entry.object and entry.object.Parent and not force then
-        return entry.object
-    end
-    if not force and (now - entry.lastTry) < 30 then
-        return entry.object
-    end
-
-    entry.lastTry = now
-    local spec = CANDIDATES[key]
-    local found = nil
-
-    if spec and spec.paths then
-        for _, p in ipairs(spec.paths) do
-            local obj = ResolveDotPath(p)
-            if obj then
-                found = obj
-                break
-            end
-        end
-    end
-
-    if not found and spec and spec.names then
-        found = FindRemoteByNames(spec.names)
-    end
-
-    if found then
-        local wasResolved = entry.resolved
-        entry.object = found
-        entry.resolved = true
-        entry.lastOk = now
-        entry.statusText = "OK (" .. found.Name .. ")"
-        if not wasResolved then
-            Core.Log("INFO", "Резолвнут " .. key .. " -> " .. found:GetFullName(), 10)
-        end
-    else
-        entry.object = nil
-        entry.resolved = false
-        entry.statusText = "не найден: " .. key
-        Core.Log("WARN", "не найден: " .. key .. " (повтор через 30с)", 30)
-        ApplyMissingModuleDisable(key)
-    end
-
-    NotifyResolverListeners()
-    return entry.object
-end
-
-function Resolver.ResolveAll(force)
-    for key in pairs(CANDIDATES) do
-        Resolver.ResolveOne(key, force)
-    end
-    NotifyResolverListeners()
-end
-
-function Resolver.Get(key)
-    return Resolver.ResolveOne(key, false)
-end
-
-Resolver.ResolveAll(true)
-
-Core.Janitor:Spawn(function()
-    while Core.Alive() do
-        task.wait(30)
-        if not Core.Alive() then break end
-        local okRes, errRes = pcall(function()
-            Resolver.ResolveAll(false)
-        end)
-        if not okRes then
-            Core.Log("ERR", "Ошибка цикла Resolver: " .. tostring(errRes), 10)
-        end
-    end
-end)
-
--- // -------------------------------------------------------------------------
--- // MODULE 3: REMOTES (rateKey per item, errCount & breaker per remoteKey)
--- // -------------------------------------------------------------------------
-local Remotes = {}
-Remotes._rateState = {}    -- [rateKey] = { lastFire }
-Remotes._remoteState = {}  -- [remoteKey] = { errCount, tripped, disabledMsg }
-Remotes._onConfigMutated = nil
-
-function Remotes.SetConfigMutatedCallback(fn)
-    Remotes._onConfigMutated = fn
-end
-
-local function GetRateState(rateKey)
-    local st = Remotes._rateState[rateKey]
-    if not st then
-        st = { lastFire = -1e9 }
-        Remotes._rateState[rateKey] = st
-    end
-    return st
-end
-
-local function GetRemoteState(remoteKey)
-    local st = Remotes._remoteState[remoteKey]
-    if not st then
-        st = {
-            errCount = 0,
-            tripped = false,
-            disabledMsg = nil,
-        }
-        Remotes._remoteState[remoteKey] = st
-    end
-    return st
-end
-
-function Remotes.ResetBreaker(remoteKey)
-    local st = GetRemoteState(remoteKey)
-    st.errCount = 0
-    st.tripped = false
-    st.disabledMsg = nil
-    Core.Log("INFO", "Circuit breaker сброшен для " .. tostring(remoteKey))
-end
-
-function Remotes.GetStatus(remoteKey)
-    local st = GetRemoteState(remoteKey)
-    if st.tripped then
-        return "CB OPEN (" .. tostring(st.errCount) .. " ош.)"
-    end
-    return "OK (ош.: " .. tostring(st.errCount) .. ")"
-end
-
-local function TripModuleOnBreaker(remoteKey, reason)
-    local cfg = Core.Config
-    local changed = false
-    if remoteKey == "ToolCollect" then
-        cfg.AutoDig = false
-        changed = true
-        Core.Log("ERR", "Circuit breaker: AutoDig отключён (" .. reason .. ")")
-    elseif remoteKey == "ClaimHive" then
-        cfg.AutoClaimHive = false
-        changed = true
-        Core.Log("ERR", "Circuit breaker: AutoClaimHive отключён (" .. reason .. ")")
-    elseif remoteKey == "ToyEvent" then
-        cfg.AutoClock = false
-        cfg.AutoDispensers = false
-        cfg.AutoPasses = false
-        cfg.AutoBeesmasToys = false
-        changed = true
-        Core.Log("ERR", "Circuit breaker: ToyEvent отключён (" .. reason .. ")")
-    elseif remoteKey == "PlayerActivesCommand" then
-        Core.Log("WARN", "Circuit breaker: PlayerActivesCommand достигнут лимит ошибок (" .. reason .. ")")
-    elseif remoteKey == "PlayerHiveCommand" then
-        Core.Log("WARN", "Circuit breaker: PlayerHiveCommand достигнут лимит ошибок (" .. reason .. ")")
-    end
-    if changed and type(Remotes._onConfigMutated) == "function" then
-        pcall(Remotes._onConfigMutated)
-    end
-end
-
--- Fire(remoteKey, minInterval, maxConsecutiveErrors, rateLimitKey, ...)
--- Returns: okSent (boolean), reason (string: "sent" | "dry_run" | "rate_limited" | "circuit_breaker" | "not_found" | error)
-function Remotes.Fire(remoteKey, minInterval, maxConsecutiveErrors, rateLimitKey, ...)
-    local args = { ... }
-    local rKey = tostring(rateLimitKey or remoteKey)
-    local rst = GetRateState(rKey)
-    local remSt = GetRemoteState(remoteKey)
-    local interval = tonumber(minInterval) or 0.5
-    local maxErr = tonumber(maxConsecutiveErrors) or 3
-    local now = os.clock()
-
-    if remSt.tripped then
-        Core.Log("WARN", "Remote " .. remoteKey .. " заблокирован circuit breaker", 15)
-        return false, "circuit_breaker"
-    end
-
-    if (now - rst.lastFire) < interval then
+    if (now - (Remotes.LastFire[rk] or -1e9)) < (interval or 0.35) then
         return false, "rate_limited"
     end
+    if (Remotes.ErrCount[key] or 0) >= 5 then
+        return false, "tripped"
+    end
 
-    local remoteObj = Resolver.Get(remoteKey)
-    if not remoteObj or not (remoteObj:IsA("RemoteEvent") or remoteObj:IsA("RemoteFunction")) then
-        Core.Log("WARN", "не найден: " .. remoteKey, 15)
-        ApplyMissingModuleDisable(remoteKey)
+    local rem = Resolver.Get(key)
+    if not isRemoteObject(rem) then
         return false, "not_found"
     end
 
-    if Core.Config.DryRun then
-        rst.lastFire = now
-        local argPreview = ""
-        if #args > 0 then
-            local parts = {}
-            for i, v in ipairs(args) do
-                if type(v) == "table" and v.Name then
-                    parts[i] = "{Name=" .. tostring(v.Name) .. "}"
-                else
-                    parts[i] = tostring(v)
-                end
-            end
-            argPreview = " args=[" .. table.concat(parts, ", ") .. "]"
-        end
-        Core.Log("DRY", "Fire " .. remoteKey .. " [" .. rKey .. "]" .. argPreview, 0.1)
-        return true, "dry_run"
+    Remotes.LastFire[rk] = now
+    if App.Config.DryRun then
+        App.Log("DRY", key .. " [" .. rk .. "]")
+        return true, "dry"
     end
 
+    local args = { ... }
     local ok, err = pcall(function()
-        if remoteObj:IsA("RemoteEvent") then
-            remoteObj:FireServer(table.unpack(args))
-        elseif remoteObj:IsA("RemoteFunction") then
-            remoteObj:InvokeServer(table.unpack(args))
+        if rem:IsA("RemoteEvent") then
+            rem:FireServer(table.unpack(args))
+        else
+            rem:InvokeServer(table.unpack(args))
         end
     end)
 
     if ok then
-        rst.lastFire = now
-        remSt.errCount = 0
+        Remotes.ErrCount[key] = 0
         return true, "sent"
-    else
-        rst.lastFire = now
-        remSt.errCount = remSt.errCount + 1
-        local errStr = tostring(err)
-        Core.Log("ERR", "Ошибка " .. remoteKey .. " (" .. rKey .. ") #" .. tostring(remSt.errCount) .. ": " .. errStr, 2)
-        if remSt.errCount >= maxErr then
-            remSt.tripped = true
-            remSt.disabledMsg = errStr
-            TripModuleOnBreaker(remoteKey, errStr)
-        end
-        return false, errStr
     end
+
+    Remotes.ErrCount[key] = (Remotes.ErrCount[key] or 0) + 1
+    App.Log("ERR", key .. ": " .. tostring(err))
+    return false, tostring(err)
 end
 
 -- // -------------------------------------------------------------------------
--- // MODULE 4: MOVER (Single movement point, _holding tracking, token-guarded cleanup)
+-- // 3. MOVER, SPEED & COLLECTOR
 -- // -------------------------------------------------------------------------
-local Mover = {}
-local TweenService = game:GetService("TweenService")
+local Mover = { Token = 0, Tween = nil, Holding = nil }
 
-Mover._token = 0
-Mover._activeTween = nil
-Mover._holding = nil
-
-function Mover.GetCharParts()
+function Mover.GetChar()
     local char = LocalPlayer.Character
     if not char then return nil, nil, nil end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    return char, hrp, hum
+    return char, char:FindFirstChild("HumanoidRootPart"), char:FindFirstChildOfClass("Humanoid")
 end
 
-function Mover.ForceReleaseAnchor()
-    local tw = Mover._activeTween
-    Mover._activeTween = nil
-    if tw then
+function Mover.Release()
+    Mover.Token = Mover.Token + 1
+    if Mover.Tween then
+        pcall(function() Mover.Tween:Cancel() end)
+        Mover.Tween = nil
+    end
+    if Mover.Holding and Mover.Holding.Parent then
         pcall(function()
-            if tw.PlaybackState == Enum.PlaybackState.Playing or tw.PlaybackState == Enum.PlaybackState.Delayed then
-                tw:Cancel()
-            end
+            Mover.Holding.Anchored = false
+            Mover.Holding.AssemblyLinearVelocity = Vector3.zero
+            Mover.Holding.AssemblyAngularVelocity = Vector3.zero
         end)
     end
-    local part = Mover._holding
-    Mover._holding = nil
-    if part and part.Parent then
-        pcall(function()
-            part.Anchored = false
-            part.AssemblyLinearVelocity = Vector3.zero
-            part.AssemblyAngularVelocity = Vector3.zero
-        end)
-    end
+    Mover.Holding = nil
 end
 
-function Mover.Cancel()
-    Mover._token = Mover._token + 1
-    Mover.ForceReleaseAnchor()
-end
+App.Janitor:Add(function() Mover.Release() end)
 
-function Mover.MoveTo(targetCf, opts)
+function Mover.MoveTo(cf, opts)
     opts = opts or {}
-    local allowWhenPaused = opts.force == true
-    local timeoutSec = tonumber(opts.timeout) or 20
-    local keepAnchored = opts.keepAnchored == true
-
-    if not Core.Alive() then return false end
-    if not allowWhenPaused and not Core.Config.AutoFarm then return false end
-    if typeof(targetCf) ~= "CFrame" then return false end
-
-    local _, hrp, hum = Mover.GetCharParts()
+    if not App.Alive() or (not opts.force and not App.Config.AutoFarm) or typeof(cf) ~= "CFrame" then
+        return false
+    end
+    local _, hrp, hum = Mover.GetChar()
     if not hrp or not hum or hum.Health <= 0 then
         return false
     end
 
-    Mover._token = Mover._token + 1
-    local myToken = Mover._token
-
-    if Mover._activeTween then
-        local prevTw = Mover._activeTween
-        Mover._activeTween = nil
-        pcall(function()
-            if prevTw.PlaybackState == Enum.PlaybackState.Playing or prevTw.PlaybackState == Enum.PlaybackState.Delayed then
-                prevTw:Cancel()
-            end
-        end)
+    Mover.Release()
+    local myToken = Mover.Token
+    local yOff = tonumber(opts.yOffset) or 2.2
+    local dest = CFrame.new(cf.Position + Vector3.new(0, yOff, 0)) * (cf - cf.Position)
+    local dist = (hrp.Position - dest.Position).Magnitude
+    if dist <= 2.75 then
+        return true
     end
 
-    local dest = targetCf + Vector3.new(0, 2.2, 0)
-    local dist = (hrp.Position - dest.Position).Magnitude
-    if dist <= 2.5 then
-        if not keepAnchored and Mover._token == myToken and hrp and hrp.Parent then
+    local speed = math.max(24, tonumber(App.Config.TweenSpeed) or 72)
+    local duration = math.max(0.03, dist / speed)
+    local timeout = tonumber(opts.timeout) or 10
+
+    pcall(function()
+        hum.PlatformStand = true
+    end)
+    hrp.Anchored = true
+    Mover.Holding = hrp
+
+    local completed = false
+    local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = dest })
+    Mover.Tween = tw
+
+    local conn = tw.Completed:Connect(function(st)
+        if st == Enum.PlaybackState.Completed then
+            completed = true
+        end
+    end)
+
+    local t0 = os.clock()
+    tw:Play()
+    while App.Alive() and (opts.force or App.Config.AutoFarm) and Mover.Token == myToken do
+        if not hrp.Parent or not hum.Parent or hum.Health <= 0 or (os.clock() - t0) >= timeout then
+            break
+        end
+        if tw.PlaybackState ~= Enum.PlaybackState.Playing and tw.PlaybackState ~= Enum.PlaybackState.Delayed then
+            if tw.PlaybackState == Enum.PlaybackState.Completed then
+                completed = true
+            end
+            break
+        end
+        task.wait(0.03)
+    end
+
+    pcall(function() conn:Disconnect() end)
+    if Mover.Token == myToken then
+        if tw.PlaybackState == Enum.PlaybackState.Playing or tw.PlaybackState == Enum.PlaybackState.Delayed then
+            pcall(function() tw:Cancel() end)
+        end
+        if not opts.keepAnchored and hrp.Parent then
             pcall(function()
                 hrp.Anchored = false
                 hrp.AssemblyLinearVelocity = Vector3.zero
                 hrp.AssemblyAngularVelocity = Vector3.zero
+                if hum and hum.Parent then
+                    hum.PlatformStand = false
+                end
             end)
-            if Mover._holding == hrp then
-                Mover._holding = nil
-            end
-        end
-        return true
-    end
-
-    local resultCompleted = false
-
-    local function FinallyCleanup()
-        if Mover._activeTween then
-            local twRef = Mover._activeTween
-            if Mover._token == myToken then
-                Mover._activeTween = nil
-                pcall(function()
-                    if twRef.PlaybackState == Enum.PlaybackState.Playing or twRef.PlaybackState == Enum.PlaybackState.Delayed then
-                        twRef:Cancel()
-                    end
-                end)
-                if twRef.PlaybackState == Enum.PlaybackState.Completed then
-                    resultCompleted = true
-                end
-            end
-        end
-        if Mover._token == myToken and hrp and hrp.Parent then
-            if not keepAnchored then
-                pcall(function()
-                    hrp.Anchored = false
-                    hrp.AssemblyLinearVelocity = Vector3.zero
-                    hrp.AssemblyAngularVelocity = Vector3.zero
-                end)
-                if Mover._holding == hrp then
-                    Mover._holding = nil
-                end
+            if Mover.Holding == hrp then
+                Mover.Holding = nil
             end
         end
     end
-
-    local okRun, errRun = pcall(function()
-        local speed = math.max(16, tonumber(Core.Config.TweenSpeed) or 60)
-        local duration = math.max(0.05, dist / speed)
-
-        hrp.Anchored = true
-        Mover._holding = hrp
-
-        local tw = TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = dest })
-        Mover._activeTween = tw
-
-        local finishedState = nil
-        local conn = tw.Completed:Connect(function(state)
-            finishedState = state
-            if state == Enum.PlaybackState.Completed then
-                resultCompleted = true
-            end
-        end)
-
-        local startClock = os.clock()
-        tw:Play()
-
-        while Core.Alive() and (allowWhenPaused or Core.Config.AutoFarm) do
-            if Mover._token ~= myToken then break end
-            if not hrp.Parent or not hum.Parent or hum.Health <= 0 then break end
-            if (os.clock() - startClock) >= timeoutSec then break end
-            local st = tw.PlaybackState
-            if st ~= Enum.PlaybackState.Playing and st ~= Enum.PlaybackState.Delayed then
-                if st == Enum.PlaybackState.Completed or finishedState == Enum.PlaybackState.Completed then
-                    resultCompleted = true
-                end
-                break
-            end
-            task.wait(0.03)
-        end
-
-        pcall(function() conn:Disconnect() end)
-
-        if Mover._token == myToken and (tw.PlaybackState == Enum.PlaybackState.Playing or tw.PlaybackState == Enum.PlaybackState.Delayed) then
-            pcall(function() tw:Cancel() end)
-        end
-        if tw.PlaybackState == Enum.PlaybackState.Completed or finishedState == Enum.PlaybackState.Completed then
-            resultCompleted = true
-        end
-    end)
-
-    FinallyCleanup()
-
-    if not okRun then
-        Core.Log("ERR", "Mover.MoveTo ошибка: " .. tostring(errRun), 3)
-        return false
-    end
-
-    return resultCompleted == true
+    return completed
 end
 
-function Mover.Chain(waypoints, opts)
-    opts = opts or {}
-    if type(waypoints) ~= "table" or #waypoints == 0 then
-        return true
-    end
-    local allOk = true
-    for i, cf in ipairs(waypoints) do
-        if not Core.Alive() or (not opts.force and not Core.Config.AutoFarm) then
-            allOk = false
-            break
+App.Janitor:Spawn(function()
+    while App.Alive() do
+        if App.Config.EnableSpeed then
+            local _, _, hum = Mover.GetChar()
+            if hum and hum.Health > 0 then
+                local ws = tonumber(App.Config.WalkSpeed) or 48
+                if hum.WalkSpeed ~= ws then
+                    hum.WalkSpeed = ws
+                end
+            end
         end
-        local isLast = (i == #waypoints)
-        local stepOk = Mover.MoveTo(cf, {
-            force = opts.force,
-            timeout = opts.timeout,
-            keepAnchored = not isLast,
-        })
-        if not stepOk then
-            allOk = false
-            Mover.ForceReleaseAnchor()
-            break
-        end
+        task.wait(0.15)
     end
-    return allOk
-end
-
-Core.Janitor:Add(function()
-    Mover.Cancel()
 end)
 
--- // -------------------------------------------------------------------------
--- // MODULE 5: SCHEDULER (Priority tasks, individual cooldowns, failure backoff)
--- // -------------------------------------------------------------------------
-local Scheduler = {}
-Scheduler.Tasks = {}
+local Collector = { LastEquipCheck = 0 }
 
--- ASSUMPTION: Fallback waypoints & cooldowns; verify exact coordinates and timers in Explorer/Dex.
-local WAYPOINTS = {
-    WealthClock = CFrame.new(331, 49, 189),
-    BlueberryDispenser = CFrame.new(313, 5, 134),
-    StrawberryDispenser = CFrame.new(-178, 21, -10),
-    CoconutDispenser = CFrame.new(-176, 73, 534),
-    TreatDispenser = CFrame.new(193, 68, -123),
-    HoneyDispenser = CFrame.new(45, 5, 224),
-    AntPassDispenser = CFrame.new(125, 32, 495),
-    RoboPassDispenser = CFrame.new(-93, 184, -296),
-    KingBeetleLair = CFrame.new(218, -44, 140),
-    TunnelBearSpawn = CFrame.new(469, 7, 65),
-    TicketShop = CFrame.new(-14, 184, -222),
-}
-
--- ASSUMPTION: Game-side cooldowns are not read from internal timers; fallback to configured task cooldown table.
-local function TryReadGameCooldown(_taskKey, defaultCd)
-    return defaultCd
-end
-
-function Scheduler.Register(spec)
-    -- spec.fn returns: sent (boolean), failKind (nil | "not_found" | "move_failed" | "other")
-    Scheduler.Tasks[spec.name] = {
-        name = spec.name,
-        priority = tonumber(spec.priority) or 50,
-        cooldown = tonumber(spec.cooldown) or 60,
-        nextRun = 0,
-        enabledFn = spec.enabledFn or function() return true end,
-        fn = spec.fn,
-    }
-end
-
-function Scheduler.SetCooldown(taskKey, sec)
-    local t = Scheduler.Tasks[taskKey]
-    if t then
-        t.cooldown = math.max(1, tonumber(sec) or t.cooldown)
+function Collector.EnsureEquipped()
+    if App.Config.DryRun then return true end
+    local char, _, hum = Mover.GetChar()
+    if not char or not hum or hum.Health <= 0 then return false end
+    for _, c in ipairs(char:GetChildren()) do
+        if c:IsA("Tool") then return true end
     end
-end
 
-function Scheduler.DelayTask(taskKey, delaySec)
-    local t = Scheduler.Tasks[taskKey]
-    if t then
-        t.nextRun = os.clock() + math.max(0, tonumber(delaySec) or 0)
-    end
-end
-
-function Scheduler.RunDue(maxPriority)
-    if not Core.Alive() then return false end
     local now = os.clock()
-    local due = {}
-    for _, t in pairs(Scheduler.Tasks) do
-        if t.priority <= (maxPriority or 100) and t.enabledFn() and now >= t.nextRun then
-            table.insert(due, t)
+    if (now - Collector.LastEquipCheck) < 0.35 then
+        return false
+    end
+    Collector.LastEquipCheck = now
+
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    if not bp then return false end
+
+    local fallback = nil
+    for _, item in ipairs(bp:GetChildren()) do
+        if item:IsA("Tool") then
+            local n = string.lower(item.Name)
+            if string.find(n, "wand", 1, true) or string.find(n, "dipper", 1, true)
+                or string.find(n, "petal", 1, true) or string.find(n, "tide", 1, true)
+                or string.find(n, "dark", 1, true) or string.find(n, "gummy", 1, true)
+                or string.find(n, "scoop", 1, true) or string.find(n, "rake", 1, true)
+                or string.find(n, "scythe", 1, true) then
+                pcall(function() hum:EquipTool(item) end)
+                return true
+            end
+            fallback = fallback or item
         end
     end
-    if #due == 0 then return false end
 
-    table.sort(due, function(a, b)
-        if a.priority ~= b.priority then
-            return a.priority < b.priority
-        end
-        return a.nextRun < b.nextRun
-    end)
-
-    for _, t in ipairs(due) do
-        if not Core.Alive() or not Core.Config.AutoFarm then break end
-        local curNow = os.clock()
-        if curNow >= t.nextRun and t.enabledFn() then
-            local sentOk = false
-            local failKind = "other"
-            local okFn, resFn, kindFn = pcall(t.fn)
-            if okFn then
-                sentOk = (resFn == true)
-                failKind = tostring(kindFn or "other")
-            else
-                Core.Log("ERR", "Задача [" .. t.name .. "] упала: " .. tostring(resFn), 3)
-            end
-
-            local afterNow = os.clock()
-            if sentOk then
-                local gameCd = TryReadGameCooldown(t.name, t.cooldown)
-                t.nextRun = afterNow + gameCd
-            elseif failKind == "not_found" then
-                t.nextRun = afterNow + 300
-            elseif failKind == "move_failed" then
-                t.nextRun = afterNow + 45
-            else
-                t.nextRun = afterNow + 45
-            end
-            return true
-        end
+    if fallback then
+        pcall(function() hum:EquipTool(fallback) end)
+        return true
     end
     return false
 end
 
-local function IsNearPosition(pos, maxDist)
-    local _, hrp = Mover.GetCharParts()
-    if not hrp or typeof(pos) ~= "Vector3" then return false end
-    return (hrp.Position - pos).Magnitude <= (maxDist or 14)
-end
-
-local function FireToyAtWaypoint(taskKey, toyName, cf, cfgFlagName, defaultCd)
-    if not Core.Config[cfgFlagName] then return false, "other" end
-    if not Resolver.Get("ToyEvent") then
-        ApplyMissingModuleDisable("ToyEvent")
-        return false, "not_found"
+function Collector.Swing()
+    if not App.Config.AutoDig then return false end
+    local iv = math.max(0.18, tonumber(App.Config.DigInterval) or 0.28)
+    if (os.clock() - (Remotes.LastFire["ToolCollect"] or -1e9)) < iv then
+        return false
     end
-    local moved = Mover.MoveTo(cf, { timeout = 15 })
-    if not moved then
-        Core.Log("WARN", "Не долетел до " .. toyName .. " (" .. taskKey .. "); remote не отправлен", 10)
-        return false, "move_failed"
-    end
-    if not IsNearPosition(cf.Position, 16) then
-        Core.Log("WARN", "Персонаж не рядом с " .. toyName .. "; remote не отправлен", 10)
-        return false, "move_failed"
-    end
-    Scheduler.SetCooldown(taskKey, defaultCd)
-    -- ASSUMPTION: ToyEvent:FireServer(toyName) accepts toy name string; verify in Dex.
-    local sent, reason = Remotes.Fire("ToyEvent", 0.5, 3, taskKey, toyName)
-    if sent then
-        return true, nil
-    end
-    if reason == "not_found" then
-        return false, "not_found"
-    end
-    return false, "other"
-end
 
-Scheduler.Register({
-    name = "WealthClock",
-    priority = 40,
-    cooldown = 3605,
-    enabledFn = function() return Core.Config.AutoClock end,
-    fn = function()
-        return FireToyAtWaypoint("WealthClock", "Wealth Clock", WAYPOINTS.WealthClock, "AutoClock", 3605)
-    end,
-})
-
-local DISPENSER_DEFS = {
-    { key = "BlueberryDispenser", toy = "Blueberry Dispenser", wp = WAYPOINTS.BlueberryDispenser, cd = 14405 },
-    { key = "StrawberryDispenser", toy = "Strawberry Dispenser", wp = WAYPOINTS.StrawberryDispenser, cd = 14405 },
-    { key = "CoconutDispenser", toy = "Coconut Dispenser", wp = WAYPOINTS.CoconutDispenser, cd = 14405 },
-    { key = "TreatDispenser", toy = "Treat Dispenser", wp = WAYPOINTS.TreatDispenser, cd = 3605 },
-    { key = "HoneyDispenser", toy = "Honey Dispenser", wp = WAYPOINTS.HoneyDispenser, cd = 3605 },
-}
-for _, d in ipairs(DISPENSER_DEFS) do
-    Scheduler.Register({
-        name = d.key,
-        priority = 42,
-        cooldown = d.cd,
-        enabledFn = function() return Core.Config.AutoDispensers end,
-        fn = function()
-            return FireToyAtWaypoint(d.key, d.toy, d.wp, "AutoDispensers", d.cd)
-        end,
-    })
-end
-
-local PASS_DEFS = {
-    { key = "AntPassDispenser", toy = "Free Ant Pass Dispenser", wp = WAYPOINTS.AntPassDispenser, cd = 86405 },
-    { key = "RoboPassDispenser", toy = "Free Robo Pass Dispenser", wp = WAYPOINTS.RoboPassDispenser, cd = 86405 },
-}
-for _, p in ipairs(PASS_DEFS) do
-    Scheduler.Register({
-        name = p.key,
-        priority = 44,
-        cooldown = p.cd,
-        enabledFn = function() return Core.Config.AutoPasses end,
-        fn = function()
-            return FireToyAtWaypoint(p.key, p.toy, p.wp, "AutoPasses", p.cd)
-        end,
-    })
-end
-
-local BEESMAS_DEFS = {
-    { key = "Toy_Samovar", toy = "Samovar", cd = 7205 },
-    { key = "Toy_Stockings", toy = "Stockings", cd = 3605 },
-    { key = "Toy_GingerbreadHouse", toy = "Gingerbread House", cd = 3605 },
-    { key = "Toy_SnowMachine", toy = "Snow Machine", cd = 7205 },
-    { key = "Toy_OnettsLidArt", toy = "Onett's Lid Art", cd = 14405 },
-    { key = "Toy_Feast", toy = "Feast", cd = 3605 },
-}
-for _, b in ipairs(BEESMAS_DEFS) do
-    Scheduler.Register({
-        name = b.key,
-        priority = 46,
-        cooldown = b.cd,
-        enabledFn = function() return Core.Config.AutoBeesmasToys end,
-        fn = function()
-            local tf = Resolver.Get("ToysFolder")
-            local obj = tf and tf:FindFirstChild(b.toy)
-            local part = obj and (obj:FindFirstChild("Platform") or obj:FindFirstChildWhichIsA("BasePart", true))
-            if not part then
-                Core.Log("WARN", "Игрушка " .. b.toy .. " не найдена в workspace.Toys", 30)
-                return false, "not_found"
-            end
-            return FireToyAtWaypoint(b.key, b.toy, part.CFrame, "AutoBeesmasToys", b.cd)
-        end,
-    })
-end
-
-local BUFF_DEFS = {
-    { key = "Buff_BlueExtract", item = "Blue Extract", cd = 905 },
-    { key = "Buff_Oil", item = "Oil", cd = 905 },
-    { key = "Buff_Enzymes", item = "Enzymes", cd = 905 },
-    { key = "Buff_Glitter", item = "Glitter", cd = 905 },
-}
-for idx, bf in ipairs(BUFF_DEFS) do
-    Scheduler.Register({
-        name = bf.key,
-        priority = 30 + idx,
-        cooldown = bf.cd,
-        enabledFn = function() return Core.Config.AutoBuffs end,
-        fn = function()
-            -- ASSUMPTION: PlayerActivesCommand:FireServer({ Name = itemName }) uses buff items; verify in Dex.
-            local sent = Remotes.Fire("PlayerActivesCommand", 0.35, 3, bf.key, { Name = bf.item })
-            return sent == true, sent and nil or "other"
-        end,
-    })
-end
-
--- Planters: check maturity/slot state (ASSUMPTION), collect if ready, else disable with explanation
--- ASSUMPTION: Planters live in Workspace.Planters with Owner & Ready attributes/BoolValues; verify in Dex.
-Scheduler.Register({
-    name = "PlanterManager",
-    priority = 38,
-    cooldown = 180,
-    enabledFn = function() return Core.Config.AutoPlanters end,
-    fn = function()
-        local plantersFolder = workspace:FindFirstChild("Planters")
-        if not plantersFolder then
-            Core.Config.AutoPlanters = false
-            Core.Log("WARN", "AutoPlanters выключен: Workspace.Planters не найден (проверьте структуру в Dex)", 5)
-            NotifyConfigMutated()
-            return false, "not_found"
-        end
-        local collectedAny = false
-        for _, pModel in ipairs(plantersFolder:GetChildren()) do
-            -- ASSUMPTION: Owner attribute/ObjectValue marks owned planter; Ready attribute/BoolValue marks maturity.
-            local owner = pModel:GetAttribute("Owner") or (pModel:FindFirstChild("Owner") and pModel.Owner.Value)
-            if owner == LocalPlayer or owner == LocalPlayer.Name then
-                local isReady = (pModel:GetAttribute("Ready") == true)
-                local readyVal = pModel:FindFirstChild("Ready")
-                if readyVal and readyVal:IsA("BoolValue") and readyVal.Value then
-                    isReady = true
-                end
-                if isReady then
-                    local anchor = pModel.PrimaryPart or pModel:FindFirstChildWhichIsA("BasePart", true)
-                    if anchor and Mover.MoveTo(anchor.CFrame, { timeout = 12 }) then
-                        -- ASSUMPTION: Collecting ready planter uses PlayerActivesCommand with planter name; verify in Dex.
-                        if Remotes.Fire("PlayerActivesCommand", 0.5, 3, "Planter_" .. pModel.Name, { Name = pModel.Name }) then
-                            collectedAny = true
-                            Core.Log("INFO", "Собран плантатор: " .. pModel.Name, 5)
-                        end
-                    end
-                end
-            end
-        end
-        return collectedAny, collectedAny and nil or "other"
-    end,
-})
-
--- // -------------------------------------------------------------------------
--- // MODULE 6: COMBAT (Per-boss state machine, spawn-gated entry, loot)
--- // -------------------------------------------------------------------------
-local Combat = {}
-
--- ASSUMPTION: Bosses & mobs live under Workspace.Monsters; King Beetle & Tunnel Bear have fixed lair/spawn CFrames.
--- ASSUMPTION: Lair checks for long-cooldown bosses are gated to at least 900s between checks to avoid farm downtime.
-local BOSS_DEFS = {
-    { key = "Werewolf", cfgKey = "KillWerewolf", namePart = "Werewolf", killCd = 3600, checkCd = 300, spawnCf = nil },
-    { key = "Spider", cfgKey = "KillSpider", namePart = "Spider", killCd = 1800, checkCd = 300, spawnCf = nil },
-    { key = "Mantis", cfgKey = "KillMantis", namePart = "Mantis", killCd = 1200, checkCd = 300, spawnCf = nil },
-    { key = "Scorpion", cfgKey = "KillScorpion", namePart = "Scorpion", killCd = 1200, checkCd = 300, spawnCf = nil },
-    { key = "KingBeetle", cfgKey = "KillKingBeetle", namePart = "King Beetle", killCd = 86400, checkCd = 1200, spawnCf = WAYPOINTS.KingBeetleLair },
-    { key = "TunnelBear", cfgKey = "KillTunnelBear", namePart = "Tunnel Bear", killCd = 172800, checkCd = 1200, spawnCf = WAYPOINTS.TunnelBearSpawn },
-}
-
-Combat.Machines = {}
-
-for _, def in ipairs(BOSS_DEFS) do
-    Combat.Machines[def.key] = {
-        def = def,
-        state = "Waiting",
-        lastKill = -1e9,
-        nextCheck = 0,
-        lootOrigin = nil,
-    }
-end
-
-local function FindAliveMob(namePart)
-    local monsters = Resolver.Get("Monsters")
-    if not monsters then return nil end
-    for _, m in ipairs(monsters:GetChildren()) do
-        if string.find(string.lower(m.Name), string.lower(namePart), 1, true) then
-            local hrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
-            local hum = m:FindFirstChildOfClass("Humanoid")
-            if hrp and hrp:IsA("BasePart") and (not hum or hum.Health > 0) then
-                return m, hrp, hum
+    Collector.EnsureEquipped()
+    local char = LocalPlayer.Character
+    if char and not App.Config.DryRun then
+        for _, c in ipairs(char:GetChildren()) do
+            if c:IsA("Tool") then
+                pcall(function() c:Activate() end)
+                break
             end
         end
     end
-    return nil, nil, nil
-end
-
-local function CollectLootNear(originPos, maxItems)
-    if typeof(originPos) ~= "Vector3" then return end
-    local col = Resolver.Get("Collectibles")
-    if not col then return end
-    local limit = maxItems or 12
-    for _ = 1, limit do
-        if not Core.Alive() or not Core.Config.AutoFarm then break end
-        local bestPart = nil
-        local bestDist = 55
-        for _, item in ipairs(col:GetChildren()) do
-            if item:IsA("BasePart") and item.Transparency < 0.75 then
-                local d = (item.Position - originPos).Magnitude
-                if d <= bestDist then
-                    bestDist = d
-                    bestPart = item
-                end
-            end
-        end
-        if not bestPart then break end
-        Mover.MoveTo(bestPart.CFrame, { timeout = 6 })
-    end
-end
-
-function Combat.StepAll()
-    if not Core.Alive() or not Core.Config.AutoFarm then return 0 end
-    local combatStart = os.clock()
-    local now = combatStart
-
-    for _, m in pairs(Combat.Machines) do
-        if not Core.Alive() or not Core.Config.AutoFarm then break end
-        local def = m.def
-        local enabled = Core.Config[def.cfgKey] == true
-
-        if not enabled then
-            m.state = "Waiting"
-        else
-            if m.state == "Waiting" then
-                if (now - m.lastKill) >= def.killCd and now >= m.nextCheck then
-                    m.nextCheck = now + def.checkCd
-                    local mob = FindAliveMob(def.namePart)
-                    if mob then
-                        m.state = "Entering"
-                    elseif def.spawnCf and not IsNearPosition(def.spawnCf.Position, 35) then
-                        -- ASSUMPTION: Lair presence is checked by traveling to spawnCf; if absent, return to farming.
-                        local reached = Mover.MoveTo(def.spawnCf, { timeout = 15 })
-                        if reached and FindAliveMob(def.namePart) then
-                            m.state = "Entering"
-                        end
-                    end
-                end
-
-            elseif m.state == "Entering" then
-                local mob, mHrp = FindAliveMob(def.namePart)
-                if not mob or not mHrp then
-                    m.state = "Waiting"
-                else
-                    local hover = tonumber(Core.Config.HoverHeight) or 13
-                    local approachCf = CFrame.new(mHrp.Position + Vector3.new(0, hover, 0))
-                    if Mover.MoveTo(approachCf, { timeout = 12, keepAnchored = true }) then
-                        m.state = "Fighting"
-                    else
-                        Mover.ForceReleaseAnchor()
-                        m.state = "Waiting"
-                    end
-                end
-
-            elseif m.state == "Fighting" then
-                local okFight, errFight = pcall(function()
-                    local deadline = os.clock() + 75
-                    while Core.Alive() and Core.Config.AutoFarm and os.clock() < deadline do
-                        local mob, mHrp, mHum = FindAliveMob(def.namePart)
-                        local _, myHrp, myHum = Mover.GetCharParts()
-                        if not mob or not mHrp or (mHum and mHum.Health <= 0) then
-                            m.lastKill = os.clock()
-                            m.lootOrigin = mHrp and mHrp.Position or (myHrp and myHrp.Position)
-                            break
-                        end
-                        if not myHrp or (myHum and myHum.Health <= 0) then
-                            break
-                        end
-                        local hover = tonumber(Core.Config.HoverHeight) or 13
-                        Mover.MoveTo(CFrame.new(mHrp.Position + Vector3.new(0, hover, 0)), { timeout = 2.0, keepAnchored = true })
-                        task.wait(0.1)
-                    end
-                end)
-                Mover.ForceReleaseAnchor()
-                if not okFight then
-                    Core.Log("ERR", "Ошибка боя с " .. def.key .. ": " .. tostring(errFight), 3)
-                    m.state = "Waiting"
-                else
-                    m.state = m.lootOrigin and "Looting" or "Waiting"
-                end
-
-            elseif m.state == "Looting" then
-                local origin = m.lootOrigin
-                m.lootOrigin = nil
-                m.state = "Waiting"
-                if origin then
-                    CollectLootNear(origin, 12)
-                end
-            end
-        end
-    end
-
-    return math.max(0, os.clock() - combatStart)
+    return Remotes.Fire("ToolCollect", iv, "ToolCollect")
 end
 
 -- // -------------------------------------------------------------------------
--- // MODULE 7: FARM FSM (Idle -> EnsureHive -> GoField -> Collect -> Convert -> Tasks -> Error)
+-- // 4. FARM ENGINE & CONVERTERS
 -- // -------------------------------------------------------------------------
-local FarmFSM = {}
-
-FarmFSM.State = "Idle"
-FarmFSM.LastError = ""
-FarmFSM._stateEnteredAt = os.clock()
-FarmFSM._hiveBackoffUntil = 0
-FarmFSM._patternStep = 0
-FarmFSM._sprinklerConfirmed = false
-FarmFSM._sprinklerRetries = 0
-FarmFSM._lastMicroAt = -1e9
-FarmFSM._lastHoneysuckleAt = -1e9
-FarmFSM._lastCoconutAt = -1e9
-FarmFSM._tokenBlacklist = {} -- [Instance] = expireClock
-FarmFSM._tokenAttempts = {}   -- [Instance] = count
-FarmFSM._activePuffPos = nil
-
-local STATE_TIMEOUTS = {
-    EnsureHive = 25,
-    GoField = 25,
-    Convert = 90,
-    Tasks = 60,
-}
-
-local FALLBACK_FIELDS = {
-    { name = "Pine Tree Forest", cf = CFrame.new(-328, 68, -187), r = 68 },
+local FIELDS = {
     { name = "Blue Flower Field", cf = CFrame.new(146, 4, 99), r = 64 },
+    { name = "Pine Tree Forest", cf = CFrame.new(-328, 68, -187), r = 68 },
     { name = "Bamboo Field", cf = CFrame.new(132, 20, -25), r = 60 },
     { name = "Stump Field", cf = CFrame.new(424, 96, -174), r = 56 },
     { name = "Coconut Field", cf = CFrame.new(-255, 72, 465), r = 64 },
@@ -1336,247 +480,156 @@ local FALLBACK_FIELDS = {
     { name = "Pepper Patch", cf = CFrame.new(-488, 124, 535), r = 58 },
 }
 
-function FarmFSM.AddCombatElapsed(sec)
-    if sec and sec > 0 then
-        FarmFSM._stateEnteredAt = FarmFSM._stateEnteredAt + sec
-    end
-end
+local Farm = {
+    State = "Idle",
+    StepIdx = 0,
+    SprinklerDone = false,
+    SprinklerTries = 0,
+    TokenBlack = {},
+    TokenTries = {},
+    LastConv = { Micro = 0, Honeysuckle = 0, Coconut = 0 },
+    LastFieldConvAttempt = 0,
+}
 
-function FarmFSM.GetFieldInfo()
-    local name = Core.Config.SelectedField
-    local fz = Resolver.Get("FlowerZones")
-    local zone = fz and fz:FindFirstChild(name)
-    if zone and zone:IsA("BasePart") then
-        local rad = math.clamp(math.max(zone.Size.X, zone.Size.Z) * 0.48, 25, 85)
-        return { name = name, cf = zone.CFrame, r = rad }
-    end
-    for _, f in ipairs(FALLBACK_FIELDS) do
-        if f.name == name then
-            return f
-        end
-    end
-    return FALLBACK_FIELDS[1]
-end
-
-function FarmFSM.IsOnSelectedField()
-    local _, hrp = Mover.GetCharParts()
-    if not hrp then return false end
-    local f = FarmFSM.GetFieldInfo()
-    return (hrp.Position - f.cf.Position).Magnitude <= (f.r + 12)
-end
-
-function FarmFSM.IsNearActivePuff()
-    if not Core.Config.FarmPuffshrooms or not FarmFSM._activePuffPos then
-        return false
-    end
-    local _, hrp = Mover.GetCharParts()
-    if not hrp then return false end
-    return (hrp.Position - FarmFSM._activePuffPos).Magnitude <= 35
-end
-
-function FarmFSM.ResetFieldFlags()
-    FarmFSM._sprinklerConfirmed = false
-    FarmFSM._sprinklerRetries = 0
-    FarmFSM._patternStep = 0
-end
-
-function FarmFSM.GetStats()
+function Farm.GetStats()
     local s = Resolver.Get("CoreStats")
-    if not s then return 0, 1, nil end
-    local polObj = s:FindFirstChild("Pollen")
-    local capObj = s:FindFirstChild("Capacity")
-    local honObj = s:FindFirstChild("Honey")
-    local pol = (polObj and tonumber(polObj.Value)) or 0
-    local cap = math.max(1, (capObj and tonumber(capObj.Value)) or 1)
-    local hon = (honObj and tonumber(honObj.Value)) or nil
-    return pol, cap, hon
+    if not s then return 0, 1, 0 end
+    local pol = s:FindFirstChild("Pollen")
+    local cap = s:FindFirstChild("Capacity")
+    local hon = s:FindFirstChild("Honey")
+    return (pol and tonumber(pol.Value)) or 0, math.max(1, (cap and tonumber(cap.Value)) or 1), (hon and tonumber(hon.Value)) or 0
 end
 
-function FarmFSM.Transition(nextState, reason)
-    if FarmFSM.State ~= nextState then
-        FarmFSM.State = nextState
-        FarmFSM._stateEnteredAt = os.clock()
-        if nextState ~= "Collect" then
-            FarmFSM._activePuffPos = nil
-        end
-        if nextState == "Error" then
-            FarmFSM.LastError = tostring(reason or "Неизвестная ошибка")
-            Core.Log("ERR", "FSM Error: " .. FarmFSM.LastError, 2)
-        end
+function Farm.GetField()
+    local zFolder = Resolver.Get("FlowerZones")
+    local zone = zFolder and zFolder:FindFirstChild(App.Config.SelectedField)
+    if zone and zone:IsA("BasePart") then
+        return {
+            name = App.Config.SelectedField,
+            cf = zone.CFrame,
+            r = math.clamp(math.max(zone.Size.X, zone.Size.Z) * 0.45, 22, 75),
+        }
     end
+    for _, f in ipairs(FIELDS) do
+        if f.name == App.Config.SelectedField then return f end
+    end
+    return FIELDS[1]
 end
 
-function FarmFSM.GetOwnedHive()
+function Farm.GetHive()
     local hives = Resolver.Get("Honeycombs")
     if not hives then return nil end
     for _, h in ipairs(hives:GetChildren()) do
         local owner = h:FindFirstChild("Owner")
-        if owner and (owner.Value == LocalPlayer or (owner.Value ~= nil and tostring(owner.Value) == LocalPlayer.Name)) then
+        if owner and (owner.Value == LocalPlayer or tostring(owner.Value) == LocalPlayer.Name) then
             return h
         end
     end
     return nil
 end
 
--- ASSUMPTION: SpawnPos is the primary hive conversion anchor; fallback to child BasePart only if SpawnPos is absent; verify in Dex.
-local function GetHiveConvertCFrame(hive)
+function Farm.GetHivePad(hive)
     if not hive then return nil end
     local sp = hive:FindFirstChild("SpawnPos")
     if sp then
-        if typeof(sp) == "CFrame" then return sp end
         if sp:IsA("BasePart") then return sp.CFrame end
         if sp:IsA("CFrameValue") or sp:IsA("Vector3Value") then
             return typeof(sp.Value) == "CFrame" and sp.Value or CFrame.new(sp.Value)
         end
     end
-    local prim = hive.PrimaryPart or hive:FindFirstChildWhichIsA("BasePart", true)
-    return prim and prim.CFrame or nil
+    local p = hive.PrimaryPart or hive:FindFirstChildWhichIsA("BasePart", true)
+    return p and p.CFrame or nil
 end
 
--- ASSUMPTION: Conversion indicator may exist as BoolValue/Attribute on Hive; verify in Dex.
-local function IsConversionActive(hive)
-    if hive then
-        local convFlag = hive:FindFirstChild("Converting") or hive:FindFirstChild("MakingHoney")
-        if convFlag and convFlag:IsA("BoolValue") then
-            return convFlag.Value == true
-        end
-        local attr = hive:GetAttribute("Converting")
-        if type(attr) == "boolean" then
-            return attr
-        end
+function Farm.ConvertInField(force)
+    local pol0, cap = Farm.GetStats()
+    if pol0 <= 0 then return false end
+    if not force and ((pol0 / cap) * 100) < (tonumber(App.Config.ConvertAt) or 85) then
+        return false
     end
-    return false
-end
 
--- ASSUMPTION: Placed sprinklers appear under Workspace.Sprinklers near the field; verify in Dex.
-local function HasActiveSprinklerOnField(fieldInfo)
-    local sprFolder = workspace:FindFirstChild("Sprinklers")
-    if sprFolder then
-        for _, s in ipairs(sprFolder:GetChildren()) do
-            local part = s:IsA("BasePart") and s or (s.PrimaryPart or s:FindFirstChildWhichIsA("BasePart", true))
-            if part and (part.Position - fieldInfo.cf.Position).Magnitude <= (fieldInfo.r + 16) then
-                return true
+    local now = os.clock()
+    local list = {}
+    if App.Config.AutoMicro and (force or (now - Farm.LastConv.Micro) >= 8) then
+        table.insert(list, { id = "Micro", name = "Micro-Converter" })
+    end
+    if App.Config.AutoHoneysuckle and (force or (now - Farm.LastConv.Honeysuckle) >= 8) then
+        table.insert(list, { id = "Honeysuckle", name = "Honeysuckle" })
+    end
+    if App.Config.AutoCoconut and (force or (now - Farm.LastConv.Coconut) >= 8) then
+        table.insert(list, { id = "Coconut", name = "Coconut" })
+    end
+
+    local used = false
+    for _, item in ipairs(list) do
+        local cur = Farm.GetStats()
+        if (cur / cap) * 100 < 15 then break end
+        if Remotes.Fire("PlayerActivesCommand", 0.45, "Conv_" .. item.id, { Name = item.name }) then
+            Farm.LastConv[item.id] = os.clock()
+            task.wait(0.35)
+            if Farm.GetStats() < cur then
+                used = true
             end
         end
     end
-    return false
+    return used or (Farm.GetStats() < pol0 * 0.85)
 end
 
--- ASSUMPTION: Puffshroom models under Workspace.Happenings.Puffshrooms may encode level in Name or child TextLabel; verify in Dex.
-local function ParsePuffLevel(model)
-    local lvl = tonumber(string.match(model.Name, "Lvl%s*(%d+)")) or tonumber(string.match(model.Name, "%d+"))
-    if lvl and lvl >= 1 and lvl <= 30 then return lvl end
-    for _, d in ipairs(model:GetDescendants()) do
-        if d:IsA("TextLabel") and d.Text ~= "" then
-            local p = tonumber(string.match(d.Text, "Lvl%s*(%d+)")) or tonumber(string.match(d.Text, "Level%s*(%d+)"))
-            if p and p >= 1 and p <= 30 then return p end
-        end
+local function NextPoint(field)
+    Farm.StepIdx = Farm.StepIdx + 1
+    local i = Farm.StepIdx
+    local r = math.clamp(field.r * 0.58, 12, 34)
+
+    if App.Config.Pattern == "Spiral" then
+        local a = i * 0.65
+        local rad = (((i - 1) % 16) / 15) * r
+        return field.cf + Vector3.new(math.cos(a) * rad, 0, math.sin(a) * rad)
+    elseif App.Config.Pattern == "Orbit" then
+        local a = i * 0.5
+        return field.cf + Vector3.new(math.cos(a) * r * 0.72, 0, math.sin(a) * r * 0.72)
     end
-    return 99
+
+    local grid = (App.Config.Pattern == "Snake") and 5 or 7
+    local idx = (i - 1) % (grid * grid)
+    local row = math.floor(idx / grid)
+    local col = idx % grid
+    if row % 2 == 1 then
+        col = (grid - 1) - col
+    end
+    local x = -r + (col / (grid - 1)) * (r * 2)
+    local z = -r + (row / (grid - 1)) * (r * 2)
+    return field.cf + Vector3.new(x, 0, z)
 end
 
-local function RunPuffshroomsStep()
-    FarmFSM._activePuffPos = nil
-    if not Core.Config.FarmPuffshrooms then return false end
-    local puffs = Resolver.Get("PuffshroomsFolder")
-    if not puffs then
-        ApplyMissingModuleDisable("PuffshroomsFolder")
-        return false
-    end
-    local maxLvl = tonumber(Core.Config.MaxPuffLvl) or 12
-    local bestPart, bestLvl = nil, 999
-
-    for _, m in ipairs(puffs:GetChildren()) do
-        local lvl = ParsePuffLevel(m)
-        if lvl <= maxLvl and lvl < bestLvl then
-            local part = m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true)
-            if part then
-                bestLvl = lvl
-                bestPart = part
-            end
-        end
-    end
-
-    if bestPart then
-        local pol, cap = FarmFSM.GetStats()
-        if (pol / cap) * 100 >= Core.Config.ConvertAt then
-            FarmFSM.Transition("Convert")
-            return true
-        end
-        FarmFSM._activePuffPos = bestPart.Position
-        Mover.MoveTo(CFrame.new(bestPart.Position + Vector3.new(0, 6, 0)), { timeout = 8, keepAnchored = true })
-        -- Allow ToolCollect loop to dig while positioned near active puffshroom; do not return early before token/pattern step
-        return false
-    end
-
-    return false
-end
-
-local function NextFieldPoint(fieldInfo)
-    FarmFSM._patternStep = FarmFSM._patternStep + 1
-    local step = FarmFSM._patternStep
-    local half = math.min(fieldInfo.r * 0.55, 28)
-
-    if Core.Config.Pattern == "Spiral" then
-        local angle = step * 0.7
-        local rad = (((step - 1) % 12) / 11) * half
-        return fieldInfo.cf + Vector3.new(math.cos(angle) * rad, 0, math.sin(angle) * rad)
-    elseif Core.Config.Pattern == "Orbit" then
-        local angle = step * 0.55
-        local rad = half * 0.65
-        return fieldInfo.cf + Vector3.new(math.cos(angle) * rad, 0, math.sin(angle) * rad)
-    else
-        local rows, cols = 5, 5
-        local idx = ((step - 1) % (rows * cols))
-        local row = math.floor(idx / cols)
-        local col = idx % cols
-        if row % 2 == 1 then
-            col = (cols - 1) - col
-        end
-        local x = -half + (col / (cols - 1)) * (half * 2)
-        local z = -half + (row / (rows - 1)) * (half * 2)
-        return fieldInfo.cf + Vector3.new(x, 0, z)
-    end
-end
-
-local function IsTokenBlacklisted(item, now)
-    local exp = FarmFSM._tokenBlacklist[item]
-    if not exp then return false end
-    if now >= exp then
-        FarmFSM._tokenBlacklist[item] = nil
-        FarmFSM._tokenAttempts[item] = nil
-        return false
-    end
-    return true
-end
-
-local function RecordTokenAttempt(item, now)
-    local cnt = (FarmFSM._tokenAttempts[item] or 0) + 1
-    FarmFSM._tokenAttempts[item] = cnt
-    if cnt >= 3 then
-        FarmFSM._tokenBlacklist[item] = now + 8
-        FarmFSM._tokenAttempts[item] = nil
-    end
-end
-
-local function FindFieldCollectible(fieldInfo)
-    local _, hrp = Mover.GetCharParts()
+local function PickTarget(field)
+    local _, hrp = Mover.GetChar()
     if not hrp then return nil end
     local now = os.clock()
-    local best, bestScore = nil, 99999
+    local best, bestScore = nil, 9e9
 
-    if Core.Config.CollectTokens then
+    local function eligible(part)
+        local exp = Farm.TokenBlack[part]
+        if exp and now < exp then return false end
+        if exp then
+            Farm.TokenBlack[part] = nil
+            Farm.TokenTries[part] = nil
+        end
+        return part:IsA("BasePart")
+            and part.Parent
+            and (part.Position - field.cf.Position).Magnitude <= (field.r + 6)
+    end
+
+    if App.Config.CollectTokens then
         local col = Resolver.Get("Collectibles")
         if col then
-            for _, item in ipairs(col:GetChildren()) do
-                if item:IsA("BasePart") and item.Parent and item.Transparency < 0.75 and not IsTokenBlacklisted(item, now) then
-                    if (item.Position - fieldInfo.cf.Position).Magnitude <= fieldInfo.r then
-                        local d = (item.Position - hrp.Position).Magnitude
-                        local hasDecal = item:FindFirstChildWhichIsA("Decal") ~= nil
-                        local score = d - (hasDecal and 15 or 0)
-                        if score < bestScore then
-                            bestScore = score
-                            best = item
+            for _, p in ipairs(col:GetChildren()) do
+                if eligible(p) and p.Transparency < 0.78 then
+                    local d = (p.Position - hrp.Position).Magnitude
+                    if d <= 26 then
+                        local sc = d - (p:FindFirstChildWhichIsA("Decal") and 12 or 0)
+                        if sc < bestScore then
+                            bestScore = sc
+                            best = p
                         end
                     end
                 end
@@ -1584,17 +637,15 @@ local function FindFieldCollectible(fieldInfo)
         end
     end
 
-    if not best and Core.Config.PopBubbles then
-        local partFolder = Resolver.Get("Particles")
-        if partFolder then
-            for _, b in ipairs(partFolder:GetChildren()) do
-                if b.Name == "Bubble" and b:IsA("BasePart") and not IsTokenBlacklisted(b, now) then
-                    if (b.Position - fieldInfo.cf.Position).Magnitude <= fieldInfo.r then
-                        local d = (b.Position - hrp.Position).Magnitude
-                        if d < bestScore then
-                            bestScore = d
-                            best = b
-                        end
+    if not best and App.Config.PopBubbles then
+        local pf = Resolver.Get("Particles")
+        if pf then
+            for _, b in ipairs(pf:GetChildren()) do
+                if b.Name == "Bubble" and eligible(b) then
+                    local d = (b.Position - hrp.Position).Magnitude
+                    if d <= 28 and d < bestScore then
+                        bestScore = d
+                        best = b
                     end
                 end
             end
@@ -1604,1846 +655,729 @@ local function FindFieldCollectible(fieldInfo)
     return best
 end
 
-function FarmFSM.Step()
-    if not Core.Alive() then return end
-
-    if not Core.Config.AutoFarm then
-        if FarmFSM.State ~= "Idle" then
-            Mover.Cancel()
-            FarmFSM.Transition("Idle")
+function Farm.Step()
+    if not App.Alive() then return end
+    if not App.Config.AutoFarm then
+        if Farm.State ~= "Idle" then
+            Mover.Release()
+            Farm.State = "Idle"
         end
         return
     end
 
-    if FarmFSM.State == "Idle" then
-        FarmFSM.Transition("EnsureHive")
-    end
+    local pol, cap = Farm.GetStats()
+    local pct = (pol / cap) * 100
+    local thresh = tonumber(App.Config.ConvertAt) or 85
 
-    local timeoutLimit = STATE_TIMEOUTS[FarmFSM.State]
-    if timeoutLimit and (os.clock() - FarmFSM._stateEnteredAt) > timeoutLimit then
-        Mover.Cancel()
-        FarmFSM.Transition("Error", "Таймаут состояния " .. FarmFSM.State)
-        return
-    end
-
-    local ok, err = pcall(function()
-        if FarmFSM.State == "EnsureHive" then
-            if FarmFSM.GetOwnedHive() then
-                FarmFSM.Transition("GoField")
-                return
-            end
-            if not Core.Config.AutoClaimHive then
-                FarmFSM.Transition("GoField")
-                return
-            end
-            if os.clock() < FarmFSM._hiveBackoffUntil then
-                FarmFSM.Transition("GoField")
-                return
-            end
-            local hives = Resolver.Get("Honeycombs")
-            if not hives or not Resolver.Get("ClaimHive") then
-                ApplyMissingModuleDisable("ClaimHive")
-                FarmFSM.Transition("GoField")
-                return
-            end
-            for idx, h in ipairs(hives:GetChildren()) do
-                local owner = h:FindFirstChild("Owner")
-                local padCf = GetHiveConvertCFrame(h)
-                if owner and owner.Value == nil and padCf then
-                    if Mover.MoveTo(padCf, { timeout = 15 }) then
-                        -- ASSUMPTION: ClaimHive:FireServer(hiveId) claims an unowned hive; verify argument in Dex.
-                        local hiveId = (h:FindFirstChild("HiveID") and h.HiveID.Value) or tonumber(string.match(h.Name, "%d+")) or idx
-                        if Remotes.Fire("ClaimHive", 1.0, 3, "ClaimHive", hiveId) then
-                            task.wait(0.3)
-                            if FarmFSM.GetOwnedHive() then
-                                Core.Log("INFO", "Улей #" .. tostring(hiveId) .. " занят")
-                                FarmFSM.Transition("GoField")
-                                return
-                            end
-                        end
-                    end
-                    FarmFSM._hiveBackoffUntil = os.clock() + 20
-                    Core.Log("WARN", "Не удалось занять улей; back-off 20с", 10)
-                    FarmFSM.Transition("GoField")
-                    return
-                end
-            end
-            FarmFSM._hiveBackoffUntil = os.clock() + 20
-            FarmFSM.Transition("GoField")
-
-        elseif FarmFSM.State == "GoField" then
-            local pol, cap = FarmFSM.GetStats()
-            if (pol / cap) * 100 >= Core.Config.ConvertAt then
-                FarmFSM.Transition("Convert")
-                return
-            end
-            local fieldInfo = FarmFSM.GetFieldInfo()
-            if FarmFSM.IsOnSelectedField() then
-                FarmFSM.Transition("Collect")
-                return
-            end
-            local reached = Mover.MoveTo(fieldInfo.cf, { timeout = 18 })
-            if reached then
-                FarmFSM.ResetFieldFlags()
-                FarmFSM.Transition("Collect")
-            else
-                Core.Log("WARN", "Не удалось долететь до поля " .. fieldInfo.name, 5)
-            end
-
-        elseif FarmFSM.State == "Collect" then
-            local pol, cap = FarmFSM.GetStats()
-            local pct = (pol / cap) * 100
-            local now = os.clock()
-
-            if Core.Config.AutoMicro and pct >= math.min(95, Core.Config.ConvertAt) and (now - FarmFSM._lastMicroAt) >= 10 then
-                -- ASSUMPTION: PlayerActivesCommand:FireServer({ Name = "Micro-Converter" }) triggers item; verify in Dex.
-                if Remotes.Fire("PlayerActivesCommand", 0.5, 3, "Item_MicroConverter", { Name = "Micro-Converter" }) then
-                    FarmFSM._lastMicroAt = os.clock()
-                    pol, cap = FarmFSM.GetStats()
-                    pct = (pol / cap) * 100
-                end
-            end
-            if Core.Config.AutoHoneysuckle and pct >= math.min(92, Core.Config.ConvertAt) and (now - FarmFSM._lastHoneysuckleAt) >= 10 then
-                if Remotes.Fire("PlayerActivesCommand", 0.5, 3, "Item_Honeysuckle", { Name = "Honeysuckle" }) then
-                    FarmFSM._lastHoneysuckleAt = os.clock()
-                end
-            end
-            if Core.Config.AutoCoconut and pct >= math.min(90, Core.Config.ConvertAt) and (now - FarmFSM._lastCoconutAt) >= 10 then
-                if Remotes.Fire("PlayerActivesCommand", 0.5, 3, "Item_Coconut", { Name = "Coconut" }) then
-                    FarmFSM._lastCoconutAt = os.clock()
-                end
-            end
-
-            if pct >= Core.Config.ConvertAt then
-                FarmFSM.Transition("Convert")
-                return
-            end
-
-            RunPuffshroomsStep()
-            if FarmFSM.State == "Convert" then
-                return
-            end
-
-            local fieldInfo = FarmFSM.GetFieldInfo()
-            if not FarmFSM.IsOnSelectedField() and not FarmFSM.IsNearActivePuff() then
-                FarmFSM.Transition("GoField")
-                return
-            end
-
-            if FarmFSM.IsOnSelectedField() and Core.Config.AutoSprinkler and not FarmFSM._sprinklerConfirmed and FarmFSM._sprinklerRetries < 3 then
-                FarmFSM._sprinklerRetries = FarmFSM._sprinklerRetries + 1
-                if Remotes.Fire("PlayerActivesCommand", 0.8, 3, "Item_SprinklerBuilder", { Name = "Sprinkler Builder" }) then
-                    task.wait(0.25)
-                    if HasActiveSprinklerOnField(fieldInfo) then
-                        FarmFSM._sprinklerConfirmed = true
-                    elseif FarmFSM._sprinklerRetries >= 3 then
-                        Core.Log("WARN", "Спринклер не подтверждён после 3 попыток (проверьте Workspace.Sprinklers в Dex)", 15)
-                        FarmFSM._sprinklerConfirmed = true
-                    end
-                end
-            end
-
-            if not FarmFSM.IsNearActivePuff() then
-                local target = FindFieldCollectible(fieldInfo)
-                if target then
-                    Mover.MoveTo(target.CFrame, { timeout = 8, keepAnchored = true })
-                    if target.Parent then
-                        RecordTokenAttempt(target, os.clock())
-                    end
-                else
-                    Mover.MoveTo(NextFieldPoint(fieldInfo), { timeout = 8, keepAnchored = true })
-                end
-            end
-
-            if Scheduler.RunDue(45) then
-                FarmFSM.Transition("Tasks")
-            end
-
-        elseif FarmFSM.State == "Convert" then
-            Mover.ForceReleaseAnchor()
-            local hive = FarmFSM.GetOwnedHive()
-            if not hive then
-                Core.Log("WARN", "Свой улей не найден для конвертации", 10)
-                FarmFSM.Transition("EnsureHive")
-                return
-            end
-            local padCf = GetHiveConvertCFrame(hive)
-            if not padCf then
-                FarmFSM.Transition("Error", "Не найдена точка конвертации улья")
-                return
-            end
-            if not IsNearPosition(padCf.Position, 14) then
-                if not Mover.MoveTo(padCf, { timeout = 18 }) then
-                    Core.Log("WARN", "Не долетел до pad улья", 5)
-                    return
-                end
-            end
-            if not IsNearPosition(padCf.Position, 16) then
-                Core.Log("WARN", "Дистанция до pad улья слишком велика", 5)
-                return
-            end
-
-            local polBefore = FarmFSM.GetStats()
-            local firstToggleAt = nil
-            local retried = false
-
-            if polBefore > 0 and not IsConversionActive(hive) then
-                -- ASSUMPTION: PlayerHiveCommand:FireServer("ToggleHoneyMaking") toggles conversion; verify in Dex.
-                if Remotes.Fire("PlayerHiveCommand", 1.0, 3, "ToggleHoneyMaking", "ToggleHoneyMaking") then
-                    firstToggleAt = os.clock()
-                end
-            end
-
-            if polBefore > 0 and not firstToggleAt and not IsConversionActive(hive) then
-                task.wait(1.0)
-                if Core.Alive() and Core.Config.AutoFarm then
-                    if Remotes.Fire("PlayerHiveCommand", 1.0, 3, "ToggleHoneyMaking", "ToggleHoneyMaking") then
-                        firstToggleAt = os.clock()
-                    else
-                        Core.Log("WARN", "ToggleHoneyMaking не прошёл; выход из Convert", 5)
-                        FarmFSM.Transition("Tasks")
-                        return
-                    end
-                end
-            end
-
-            local waitDeadline = os.clock() + 60
-            local lastPol = polBefore
-            local lastPolDropAt = os.clock()
-
-            while Core.Alive() and Core.Config.AutoFarm and os.clock() < waitDeadline do
-                local curPol, curCap = FarmFSM.GetStats()
-                if (curPol / curCap) * 100 <= 1 then
-                    break
-                end
-                if curPol < lastPol then
-                    lastPol = curPol
-                    lastPolDropAt = os.clock()
-                end
-                task.wait(0.5)
-                local afterPol = FarmFSM.GetStats()
-                if afterPol < lastPol then
-                    lastPol = afterPol
-                    lastPolDropAt = os.clock()
-                end
-                if not retried and firstToggleAt and (os.clock() - firstToggleAt) > 4 and (os.clock() - lastPolDropAt) > 4 and not IsConversionActive(hive) then
-                    if Remotes.Fire("PlayerHiveCommand", 1.5, 3, "ToggleHoneyMaking", "ToggleHoneyMaking") then
-                        retried = true
-                        lastPolDropAt = os.clock()
-                    end
-                end
-            end
-
-            FarmFSM.Transition("Tasks")
-
-        elseif FarmFSM.State == "Tasks" then
-            Mover.ForceReleaseAnchor()
-            local ranCount = 0
-            while Core.Alive() and Core.Config.AutoFarm and ranCount < 10 do
-                if not Scheduler.RunDue(100) then
-                    break
-                end
-                ranCount = ranCount + 1
-            end
-            FarmFSM.Transition("GoField")
-
-        elseif FarmFSM.State == "Error" then
-            Mover.ForceReleaseAnchor()
-            task.wait(2.0)
-            Mover.Cancel()
-            FarmFSM.Transition("EnsureHive")
+    if Farm.State == "Idle" then
+        Farm.State = "GoField"
+    elseif Farm.State == "GoField" then
+        if pct >= thresh then
+            Farm.State = "Convert"
+            return
         end
-    end)
+        Collector.EnsureEquipped()
+        local f = Farm.GetField()
+        local _, hrp = Mover.GetChar()
+        if hrp and (hrp.Position - f.cf.Position).Magnitude <= (f.r + 14) then
+            Farm.SprinklerDone = false
+            Farm.SprinklerTries = 0
+            Farm.StepIdx = 0
+            Farm.State = "Collect"
+            return
+        end
+        if Mover.MoveTo(f.cf, { timeout = 16 }) then
+            Farm.SprinklerDone = false
+            Farm.SprinklerTries = 0
+            Farm.StepIdx = 0
+            Farm.State = "Collect"
+        end
+    elseif Farm.State == "Collect" then
+        if pct >= thresh then
+            if App.Config.UseConvertersInField and (os.clock() - Farm.LastFieldConvAttempt) >= 2 then
+                Farm.LastFieldConvAttempt = os.clock()
+                Farm.ConvertInField(false)
+                pol, cap = Farm.GetStats()
+                pct = (pol / cap) * 100
+            end
+            if pct >= thresh and App.Config.HiveConvertFallback then
+                Farm.State = "Convert"
+                return
+            end
+        end
 
-    if not ok then
-        Mover.ForceReleaseAnchor()
-        FarmFSM.Transition("Error", tostring(err))
+        Collector.EnsureEquipped()
+        local f = Farm.GetField()
+        local _, hrp = Mover.GetChar()
+        if not hrp or (hrp.Position - f.cf.Position).Magnitude > (f.r + 14) then
+            Farm.State = "GoField"
+            return
+        end
+
+        if App.Config.AutoSprinkler and not Farm.SprinklerDone and Farm.SprinklerTries < 3 then
+            Farm.SprinklerTries = Farm.SprinklerTries + 1
+            if Remotes.Fire("PlayerActivesCommand", 0.8, "Sprinkler", { Name = "Sprinkler Builder" }) then
+                task.wait(0.25)
+                if Farm.SprinklerTries >= 3 then
+                    Farm.SprinklerDone = true
+                end
+            end
+        end
+
+        local target = PickTarget(f)
+        if target then
+            Mover.MoveTo(target.CFrame, { timeout = 3.2 })
+            local tries = (Farm.TokenTries[target] or 0) + 1
+            Farm.TokenTries[target] = tries
+            if tries >= 2 then
+                Farm.TokenBlack[target] = os.clock() + 7
+                Farm.TokenTries[target] = nil
+            end
+        else
+            Mover.MoveTo(NextPoint(f), { timeout = 3.8 })
+        end
+        Collector.Swing()
+    elseif Farm.State == "Convert" then
+        Mover.Release()
+        if App.Config.UseConvertersInField and Farm.ConvertInField(true) then
+            local pNow, cNow = Farm.GetStats()
+            if (pNow / cNow) * 100 < thresh then
+                Farm.State = "Collect"
+                return
+            end
+        end
+        if not App.Config.HiveConvertFallback then
+            Farm.State = "Collect"
+            return
+        end
+
+        local hive = Farm.GetHive()
+        local pad = Farm.GetHivePad(hive)
+        if not pad then
+            Farm.State = "GoField"
+            return
+        end
+
+        local _, hrp, hum = Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then
+            Farm.State = "GoField"
+            return
+        end
+        if (hrp.Position - pad.Position).Magnitude > 14 then
+            Mover.MoveTo(pad, { timeout = 16 })
+        end
+
+        Remotes.Fire("PlayerHiveCommand", 1.2, "MakeHoney", "ToggleHoneyMaking")
+        local deadline = os.clock() + 45
+        while App.Alive() and App.Config.AutoFarm and os.clock() < deadline do
+            local _, _, curHum = Mover.GetChar()
+            if not curHum or curHum.Health <= 0 then break end
+            local pNow, cNow = Farm.GetStats()
+            if pNow <= 0 or (pNow / cNow) * 100 <= 1 then break end
+            task.wait(0.5)
+        end
+        Farm.State = "GoField"
     end
 end
 
--- ToolCollect: active in Collect when on selected field or near active puffshroom
-Core.Janitor:Spawn(function()
-    while Core.Alive() do
-        local okDig, errDig = pcall(function()
-            local digInterval = math.max(0.25, tonumber(Core.Config.DigInterval) or 0.65)
-            if Core.Config.AutoFarm and Core.Config.AutoDig and FarmFSM.State == "Collect" then
-                local _, hrp, hum = Mover.GetCharParts()
-                if hrp and hum and hum.Health > 0 and (FarmFSM.IsOnSelectedField() or FarmFSM.IsNearActivePuff()) then
-                    -- ASSUMPTION: ToolCollect:FireServer() swings tool; verify signature in Dex.
-                    Remotes.Fire("ToolCollect", digInterval, 3, "ToolCollect")
-                end
+App.Janitor:Spawn(function()
+    while App.Alive() do
+        pcall(function()
+            if App.Config.AutoFarm and App.Config.AutoDig and Farm.State == "Collect" then
+                Collector.Swing()
             end
         end)
-        if not okDig then
-            Core.Log("ERR", "Ошибка цикла копания: " .. tostring(errDig), 5)
-        end
-        task.wait(0.05)
+        task.wait(0.08)
     end
 end)
 
--- Main loop with combat elapsed time excluded from FSM state timeout
-Core.Janitor:Spawn(function()
-    while Core.Alive() do
-        local okLoop, errLoop = pcall(function()
-            if Core.Config.AutoFarm then
-                local combatSec = Combat.StepAll()
-                FarmFSM.AddCombatElapsed(combatSec)
-                FarmFSM.Step()
-            else
-                if FarmFSM.State ~= "Idle" then
-                    Mover.Cancel()
-                    FarmFSM.Transition("Idle")
-                end
-            end
-        end)
-        if not okLoop then
-            Mover.ForceReleaseAnchor()
-            Core.Log("ERR", "Ошибка главного цикла: " .. tostring(errLoop), 3)
-        end
-        task.wait(0.05)
+App.Janitor:Spawn(function()
+    while App.Alive() do
+        pcall(Farm.Step)
+        task.wait(0.06)
     end
 end)
 
 -- // -------------------------------------------------------------------------
--- // MODULE 8: SPEED & ANTI-AFK & TELEMETRY
+-- // 5. MONOCHROME LIQUID GLASS UI + ALWAYS-ON TOP-RIGHT ACTIVE HUD
 -- // -------------------------------------------------------------------------
-local SpeedModule = {}
-SpeedModule.OrigWalkSpeed = nil
-SpeedModule.OrigJumpPower = nil
-
-function SpeedModule.CaptureOriginal(char)
-    char = char or LocalPlayer.Character
-    if not char then return end
-    if Core.Config.EnableSpeed then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        SpeedModule.OrigWalkSpeed = hum.WalkSpeed
-        SpeedModule.OrigJumpPower = hum.JumpPower
+for _, g in ipairs(PlayerGui:GetChildren()) do
+    if g.Name == "AqumaeDLC_Gui" then
+        pcall(function() g:Destroy() end)
     end
 end
 
-function SpeedModule.RestoreToChar(char)
-    char = char or LocalPlayer.Character
-    if not char then return end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    if hum then
-        pcall(function()
-            if SpeedModule.OrigWalkSpeed ~= nil then
-                hum.WalkSpeed = SpeedModule.OrigWalkSpeed
-            end
-            if hum.UseJumpPower and SpeedModule.OrigJumpPower ~= nil then
-                hum.JumpPower = SpeedModule.OrigJumpPower
-            end
-        end)
-    end
-end
-
-Core.Janitor:Add(function()
-    SpeedModule.RestoreToChar(LocalPlayer.Character)
-end)
-
-if LocalPlayer.Character then
-    SpeedModule.CaptureOriginal(LocalPlayer.Character)
-end
-
-Core.Janitor:Add(LocalPlayer.CharacterAdded:Connect(function(newChar)
-    if not Core.Alive() then return end
-    task.wait(0.15)
-    if not Core.Config.EnableSpeed then
-        SpeedModule.CaptureOriginal(newChar)
-        SpeedModule.RestoreToChar(newChar)
-    else
-        if SpeedModule.OrigWalkSpeed == nil then
-            local hum = newChar:FindFirstChildOfClass("Humanoid")
-            if hum then
-                SpeedModule.OrigWalkSpeed = hum.WalkSpeed
-                SpeedModule.OrigJumpPower = hum.JumpPower
-            end
-        end
-        local hum = newChar:FindFirstChildOfClass("Humanoid")
-        if hum then
-            pcall(function()
-                hum.WalkSpeed = Core.Config.WalkSpeed
-                if hum.UseJumpPower then
-                    hum.JumpPower = Core.Config.JumpPower
-                end
-            end)
-        end
-    end
-end))
-
--- Heartbeat speed ONLY when EnableSpeed is true; capture baseline while off
-Core.Janitor:Add(game:GetService("RunService").Heartbeat:Connect(function()
-    if not Core.Alive() then return end
-    local _, hrp, hum = Mover.GetCharParts()
-    if not hum or hum.Health <= 0 then return end
-
-    if not Core.Config.EnableSpeed then
-        if not hrp or not hrp.Anchored then
-            SpeedModule.OrigWalkSpeed = hum.WalkSpeed
-            SpeedModule.OrigJumpPower = hum.JumpPower
-        end
-        return
-    end
-
-    if not hrp or not hrp.Anchored then
-        if hum.WalkSpeed ~= Core.Config.WalkSpeed then
-            hum.WalkSpeed = Core.Config.WalkSpeed
-        end
-        if hum.UseJumpPower and hum.JumpPower ~= Core.Config.JumpPower then
-            hum.JumpPower = Core.Config.JumpPower
-        end
-    end
-end))
-
-pcall(function()
-    local vu = game:GetService("VirtualUser")
-    Core.Janitor:Add(LocalPlayer.Idled:Connect(function()
-        if not Core.Alive() then return end
-        pcall(function()
-            vu:CaptureController()
-            vu:ClickButton2(Vector2.new(0, 0))
-            Core.Log("INFO", "Anti-AFK сработал", 60)
-        end)
-    end))
-end)
-
-local Telemetry = {
-    FarmActiveSec = 0,
-    FarmStartHoney = nil,
-    LastSampleClock = os.clock(),
+local Glass = {
+    Black = Color3.fromRGB(9, 10, 12),
+    Card = Color3.fromRGB(24, 27, 33),
+    White = Color3.fromRGB(244, 246, 250),
+    Silver = Color3.fromRGB(182, 188, 198),
+    Dim = Color3.fromRGB(110, 116, 126),
+    Off = Color3.fromRGB(38, 42, 49),
+    ActiveDot = Color3.fromRGB(245, 247, 252),
 }
 
-function Telemetry.OnFarmToggle(enabled)
-    if enabled then
-        Telemetry.FarmActiveSec = 0
-        Telemetry.LastSampleClock = os.clock()
-        local _, _, h = FarmFSM.GetStats()
-        Telemetry.FarmStartHoney = h
-    else
-        Telemetry.LastSampleClock = os.clock()
-    end
-end
-
-function Telemetry.Step()
-    local now = os.clock()
-    local dt = math.clamp(now - Telemetry.LastSampleClock, 0, 1)
-    Telemetry.LastSampleClock = now
-
-    local pol, cap, honey = FarmFSM.GetStats()
-    if Core.Config.AutoFarm then
-        Telemetry.FarmActiveSec = Telemetry.FarmActiveSec + dt
-        if honey and Telemetry.FarmStartHoney == nil then
-            Telemetry.FarmStartHoney = honey
-        end
-    end
-
-    local gained = 0
-    if honey and Telemetry.FarmStartHoney then
-        gained = math.max(0, honey - Telemetry.FarmStartHoney)
-    end
-    local secs = math.max(1, math.floor(Telemetry.FarmActiveSec))
-    local perHour = math.floor((gained / secs) * 3600)
-
-    return {
-        pollen = pol,
-        capacity = cap,
-        pct = math.clamp((pol / cap) * 100, 0, 100),
-        gained = gained,
-        perHour = perHour,
-        farmSec = math.floor(Telemetry.FarmActiveSec),
-    }
-end
-
--- // -------------------------------------------------------------------------
--- // MODULE 9: UI LIBRARY (Liquid Glass, single UIS input bus, Logs & Status tabs)
--- // -------------------------------------------------------------------------
-local UserInputService = game:GetService("UserInputService")
-local Lighting = game:GetService("Lighting")
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-
-for _, existing in ipairs(PlayerGui:GetChildren()) do
-    if existing.Name == "AquaOS_v8_Gui" then
-        pcall(function() existing:Destroy() end)
-    end
-end
-
-local UI = {}
-UI._toggleSyncByCfgKey = {}
-
-function UI.SyncAllToggles()
-    for _, syncFn in pairs(UI._toggleSyncByCfgKey) do
-        pcall(syncFn)
-    end
-end
-
-Resolver.SetConfigMutatedCallback(function()
-    UI.SyncAllToggles()
-end)
-Remotes.SetConfigMutatedCallback(function()
-    UI.SyncAllToggles()
-end)
-
-local Palette = {
-    Bg = Color3.fromRGB(11, 16, 26),
-    Sidebar = Color3.fromRGB(16, 23, 38),
-    Card = Color3.fromRGB(22, 31, 49),
-    CardHover = Color3.fromRGB(31, 43, 67),
-    Accent = Color3.fromRGB(58, 175, 255),
-    Accent2 = Color3.fromRGB(142, 232, 255),
-    Stroke = Color3.fromRGB(150, 215, 255),
-    Text = Color3.fromRGB(246, 250, 255),
-    SubText = Color3.fromRGB(162, 186, 224),
-    OffPill = Color3.fromRGB(46, 56, 78),
-    Ok = Color3.fromRGB(85, 225, 155),
-    Warn = Color3.fromRGB(255, 200, 85),
-    Err = Color3.fromRGB(255, 95, 105),
-}
-
-local function Corner(inst, px)
+local function Round(inst, r)
     local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, px)
+    c.CornerRadius = UDim.new(0, r)
     c.Parent = inst
     return c
 end
 
-local function Stroke(inst, trans, thick, col)
+local function Rim(inst, thick, trans, col)
     local s = Instance.new("UIStroke")
-    s.Color = col or Palette.Stroke
-    s.Transparency = trans or 0.65
     s.Thickness = thick or 1
+    s.Transparency = trans or 0.65
+    s.Color = col or Glass.Silver
     s.Parent = inst
     return s
 end
 
-local function FormatCompact(n)
-    n = tonumber(n) or 0
-    if n >= 1e12 then return string.format("%.2fT", n / 1e12) end
-    if n >= 1e9 then return string.format("%.2fB", n / 1e9) end
-    if n >= 1e6 then return string.format("%.2fM", n / 1e6) end
-    if n >= 1e3 then return string.format("%.1fK", n / 1e3) end
-    return tostring(math.floor(n))
-end
-
-local function FormatStepNumber(val, step)
-    if step and step < 1 then
-        local decimals = 0
-        local tmp = step
-        while decimals < 4 and math.abs(tmp - math.floor(tmp + 0.5)) > 1e-4 do
-            tmp = tmp * 10
-            decimals = decimals + 1
-        end
-        local mult = 10 ^ decimals
-        local rounded = math.floor(val * mult + 0.5) / mult
-        return string.format("%." .. tostring(decimals) .. "f", rounded)
-    end
-    return tostring(math.floor(val + 0.5))
+local function ApplySheen(inst, rot)
+    local g = Instance.new("UIGradient")
+    g.Rotation = rot or 25
+    g.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.45, Color3.fromRGB(28, 31, 37)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 11, 14)),
+    })
+    g.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.84),
+        NumberSequenceKeypoint.new(0.5, 0.96),
+        NumberSequenceKeypoint.new(1, 0.90),
+    })
+    g.Parent = inst
+    return g
 end
 
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AquaOS_v8_Gui"
+ScreenGui.Name = "AqumaeDLC_Gui"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.IgnoreGuiInset = true
 ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = PlayerGui
-Core.Janitor:Add(ScreenGui)
+App.Janitor:Add(ScreenGui)
 
-local ActiveInputChangedCbs = {}
-local ActiveInputEndedCbs = {}
+-- A) ALWAYS-ON TOP-RIGHT ACTIVE HUD
+local ActiveHud = Instance.new("Frame")
+ActiveHud.Name = "TopRightActiveHud"
+ActiveHud.AnchorPoint = Vector2.new(1, 0)
+ActiveHud.Position = UDim2.new(1, -18, 0, 18)
+ActiveHud.Size = UDim2.new(0, 214, 0, 0)
+ActiveHud.AutomaticSize = Enum.AutomaticSize.Y
+ActiveHud.BackgroundColor3 = Glass.Black
+ActiveHud.BackgroundTransparency = 0.24
+ActiveHud.ZIndex = 20
+ActiveHud.Parent = ScreenGui
+Round(ActiveHud, 18)
+Rim(ActiveHud, 1.1, 0.55, Glass.Silver)
+ApplySheen(ActiveHud, 32)
 
-Core.Janitor:Add(UserInputService.InputChanged:Connect(function(inp, gp)
-    if not Core.Alive() then return end
-    for _, cb in ipairs(ActiveInputChangedCbs) do
-        pcall(cb, inp, gp)
+local HudPad = Instance.new("UIPadding")
+HudPad.PaddingTop = UDim.new(0, 12)
+HudPad.PaddingBottom = UDim.new(0, 12)
+HudPad.PaddingLeft = UDim.new(0, 14)
+HudPad.PaddingRight = UDim.new(0, 14)
+HudPad.Parent = ActiveHud
+
+local HudList = Instance.new("UIListLayout")
+HudList.Padding = UDim.new(0, 6)
+HudList.HorizontalAlignment = Enum.HorizontalAlignment.Left
+HudList.Parent = ActiveHud
+
+local HudHeader = Instance.new("Frame")
+HudHeader.Size = UDim2.new(1, 0, 0, 22)
+HudHeader.BackgroundTransparency = 1
+HudHeader.ZIndex = 21
+HudHeader.Parent = ActiveHud
+
+local HudTitle = Instance.new("TextLabel")
+HudTitle.Size = UDim2.new(0.55, 0, 1, 0)
+HudTitle.BackgroundTransparency = 1
+HudTitle.Text = "ACTIVE"
+HudTitle.TextColor3 = Glass.Silver
+HudTitle.Font = Enum.Font.GothamBold
+HudTitle.TextSize = 11
+HudTitle.TextXAlignment = Enum.TextXAlignment.Left
+HudTitle.ZIndex = 22
+HudTitle.Parent = HudHeader
+
+local HudBrand = Instance.new("TextLabel")
+HudBrand.Size = UDim2.new(0.45, 0, 1, 0)
+HudBrand.Position = UDim2.new(0.55, 0, 0, 0)
+HudBrand.BackgroundTransparency = 1
+HudBrand.Text = "aqumae dlc"
+HudBrand.TextColor3 = Glass.Dim
+HudBrand.Font = Enum.Font.GothamMedium
+HudBrand.TextSize = 11
+HudBrand.TextXAlignment = Enum.TextXAlignment.Right
+HudBrand.ZIndex = 22
+HudBrand.Parent = HudHeader
+
+local HudDivider = Instance.new("Frame")
+HudDivider.Size = UDim2.new(1, 0, 0, 1)
+HudDivider.BackgroundColor3 = Glass.Silver
+HudDivider.BackgroundTransparency = 0.82
+HudDivider.BorderSizePixel = 0
+HudDivider.ZIndex = 21
+HudDivider.Parent = ActiveHud
+
+local HudItemsHolder = Instance.new("Frame")
+HudItemsHolder.Size = UDim2.new(1, 0, 0, 0)
+HudItemsHolder.AutomaticSize = Enum.AutomaticSize.Y
+HudItemsHolder.BackgroundTransparency = 1
+HudItemsHolder.ZIndex = 21
+HudItemsHolder.Parent = ActiveHud
+
+local HudItemsLayout = Instance.new("UIListLayout")
+HudItemsLayout.Padding = UDim.new(0, 5)
+HudItemsLayout.Parent = HudItemsHolder
+
+local lastHudSig = ""
+
+local function RebuildActiveHud(force)
+    ActiveHud.Visible = App.Config.ShowActiveHud
+    if not App.Config.ShowActiveHud then return end
+
+    local entries = {}
+    if App.Config.AutoFarm then
+        table.insert(entries, { name = "AUTO FARM", sub = Farm.State, lit = true })
     end
-end))
-
-Core.Janitor:Add(UserInputService.InputEnded:Connect(function(inp, gp)
-    if not Core.Alive() then return end
-    for _, cb in ipairs(ActiveInputEndedCbs) do
-        pcall(cb, inp, gp)
+    if App.Config.AutoDig then
+        table.insert(entries, { name = "AUTO DIG", lit = true })
     end
-end))
-
-local ToastHolder = Instance.new("Frame")
-ToastHolder.Size = UDim2.new(0, 280, 0, 220)
-ToastHolder.Position = UDim2.new(1, -294, 1, -236)
-ToastHolder.BackgroundTransparency = 1
-ToastHolder.Active = false
-ToastHolder.Parent = ScreenGui
-
-local ToastLayout = Instance.new("UIListLayout")
-ToastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
-ToastLayout.Padding = UDim.new(0, 8)
-ToastLayout.Parent = ToastHolder
-
-function UI.Notify(title, sub)
-    if not Core.Alive() or not ToastHolder.Parent then return end
-    local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, 0, 0, 56)
-    card.BackgroundColor3 = Palette.Bg
-    card.BackgroundTransparency = 0.12
-    card.Parent = ToastHolder
-    Corner(card, 12)
-    Stroke(card, 0.35, 1.3, Palette.Accent2)
-
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(0, 4, 1, -16)
-    bar.Position = UDim2.new(0, 10, 0, 8)
-    bar.BackgroundColor3 = Palette.Accent
-    bar.BorderSizePixel = 0
-    bar.Parent = card
-    Corner(bar, 2)
-
-    local t1 = Instance.new("TextLabel")
-    t1.Size = UDim2.new(1, -28, 0, 18)
-    t1.Position = UDim2.new(0, 22, 0, 7)
-    t1.BackgroundTransparency = 1
-    t1.Text = tostring(title)
-    t1.TextColor3 = Palette.Text
-    t1.Font = Enum.Font.GothamBold
-    t1.TextSize = 13
-    t1.TextXAlignment = Enum.TextXAlignment.Left
-    t1.TextTruncate = Enum.TextTruncate.AtEnd
-    t1.Parent = card
-
-    local t2 = Instance.new("TextLabel")
-    t2.Size = UDim2.new(1, -28, 0, 18)
-    t2.Position = UDim2.new(0, 22, 0, 28)
-    t2.BackgroundTransparency = 1
-    t2.Text = tostring(sub or "")
-    t2.TextColor3 = Palette.SubText
-    t2.Font = Enum.Font.Gotham
-    t2.TextSize = 12
-    t2.TextXAlignment = Enum.TextXAlignment.Left
-    t2.TextTruncate = Enum.TextTruncate.AtEnd
-    t2.Parent = card
-
-    task.delay(3.2, function()
-        if Core.Alive() and card and card.Parent then
-            pcall(function() card:Destroy() end)
-        end
-    end)
-end
-
-local MiniPill = Instance.new("TextButton")
-MiniPill.AnchorPoint = Vector2.new(0.5, 0)
-MiniPill.Size = UDim2.new(0, 200, 0, 40)
-MiniPill.Position = UDim2.new(0.5, 0, 0, 14)
-MiniPill.BackgroundColor3 = Palette.Bg
-MiniPill.BackgroundTransparency = 0.12
-MiniPill.Text = "AQUA OS v8.2 • Открыть"
-MiniPill.TextColor3 = Palette.Text
-MiniPill.Font = Enum.Font.GothamBold
-MiniPill.TextSize = 13
-MiniPill.Visible = false
-MiniPill.Parent = ScreenGui
-Corner(MiniPill, 20)
-Stroke(MiniPill, 0.35, 1.4, Palette.Accent2)
-
-local Main = Instance.new("Frame")
-Main.Name = "MainWindow"
-Main.AnchorPoint = Vector2.new(0.5, 0.5)
-Main.Size = UDim2.new(0, 600, 0, 450)
-Main.Position = UDim2.new(0.5, 0, 0.5, 0)
-Main.BackgroundTransparency = 1
-Main.ClipsDescendants = false
-Main.Parent = ScreenGui
-Corner(Main, 22)
-
-local GlassBg = Instance.new("Frame")
-GlassBg.Name = "GlassBg"
-GlassBg.Size = UDim2.new(1, 0, 1, 0)
-GlassBg.BackgroundColor3 = Palette.Bg
-GlassBg.BackgroundTransparency = (tonumber(Core.Config.GlassPercent) or 16) / 100
-GlassBg.ZIndex = 0
-GlassBg.Parent = Main
-Corner(GlassBg, 22)
-
-local glassStroke = Stroke(GlassBg, 0.25, 1.5, Palette.Accent2)
-local strokeGrad = Instance.new("UIGradient")
-strokeGrad.Transparency = NumberSequence.new{
-    NumberSequenceKeypoint.new(0, 0.15),
-    NumberSequenceKeypoint.new(0.5, 0.72),
-    NumberSequenceKeypoint.new(1, 0.2),
-}
-strokeGrad.Rotation = 35
-strokeGrad.Parent = glassStroke
-
-local glassGrad = Instance.new("UIGradient")
-glassGrad.Transparency = NumberSequence.new{
-    NumberSequenceKeypoint.new(0, 0.0),
-    NumberSequenceKeypoint.new(0.55, 0.22),
-    NumberSequenceKeypoint.new(1, 0.06),
-}
-glassGrad.Rotation = 135
-glassGrad.Parent = GlassBg
-
-local TopGloss = Instance.new("Frame")
-TopGloss.Name = "TopGloss"
-TopGloss.Size = UDim2.new(1, -28, 0, 14)
-TopGloss.Position = UDim2.new(0, 14, 0, 3)
-TopGloss.BackgroundColor3 = Color3.fromRGB(225, 245, 255)
-TopGloss.BackgroundTransparency = 0.88
-TopGloss.BorderSizePixel = 0
-TopGloss.Active = false
-TopGloss.ZIndex = 10
-TopGloss.Parent = Main
-Corner(TopGloss, 7)
-
-local MainScale = Instance.new("UIScale")
-MainScale.Parent = Main
-local function UpdateMainScale()
-    local vp = ScreenGui.AbsoluteSize
-    local sx = math.min(1.15, (vp.X - 20) / 600)
-    local sy = math.min(1.15, (vp.Y - 20) / 450)
-    MainScale.Scale = math.max(0.7, math.min(sx, sy))
-end
-UpdateMainScale()
-Core.Janitor:Add(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(UpdateMainScale))
-
-function UI.ApplyGlassPercent(pct)
-    local val = math.clamp(tonumber(pct) or 16, 0, 55)
-    Core.Config.GlassPercent = val
-    GlassBg.BackgroundTransparency = val / 100
-end
-
-local Sidebar = Instance.new("Frame")
-Sidebar.Size = UDim2.new(0, 172, 1, -16)
-Sidebar.Position = UDim2.new(0, 8, 0, 8)
-Sidebar.BackgroundColor3 = Palette.Sidebar
-Sidebar.BackgroundTransparency = 0.25
-Sidebar.ZIndex = 2
-Sidebar.Parent = Main
-Corner(Sidebar, 16)
-Stroke(Sidebar, 0.72, 1)
-
-local BrandBox = Instance.new("Frame")
-BrandBox.Size = UDim2.new(1, 0, 0, 48)
-BrandBox.BackgroundTransparency = 1
-BrandBox.ZIndex = 3
-BrandBox.Parent = Sidebar
-
-local BrandTitle = Instance.new("TextLabel")
-BrandTitle.Size = UDim2.new(1, -16, 0, 20)
-BrandTitle.Position = UDim2.new(0, 12, 0, 6)
-BrandTitle.BackgroundTransparency = 1
-BrandTitle.Text = "AQUA // OS"
-BrandTitle.TextColor3 = Palette.Text
-BrandTitle.Font = Enum.Font.GothamBlack
-BrandTitle.TextSize = 16
-BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
-BrandTitle.TextTruncate = Enum.TextTruncate.AtEnd
-BrandTitle.ZIndex = 3
-BrandTitle.Parent = BrandBox
-
-local BrandSub = Instance.new("TextLabel")
-BrandSub.Size = UDim2.new(1, -16, 0, 16)
-BrandSub.Position = UDim2.new(0, 12, 0, 26)
-BrandSub.BackgroundTransparency = 1
-BrandSub.Text = "BSS BLUE v8.2"
-BrandSub.TextColor3 = Palette.Accent2
-BrandSub.Font = Enum.Font.GothamBold
-BrandSub.TextSize = 12
-BrandSub.TextXAlignment = Enum.TextXAlignment.Left
-BrandSub.TextTruncate = Enum.TextTruncate.AtEnd
-BrandSub.ZIndex = 3
-BrandSub.Parent = BrandBox
-
-local SearchBox = Instance.new("TextBox")
-SearchBox.Size = UDim2.new(1, -16, 0, 32)
-SearchBox.Position = UDim2.new(0, 8, 0, 50)
-SearchBox.BackgroundColor3 = Palette.Card
-SearchBox.BackgroundTransparency = 0.2
-SearchBox.PlaceholderText = "Поиск..."
-SearchBox.PlaceholderColor3 = Palette.SubText
-SearchBox.Text = ""
-SearchBox.TextColor3 = Palette.Text
-SearchBox.Font = Enum.Font.GothamMedium
-SearchBox.TextSize = 12
-SearchBox.ClearTextOnFocus = false
-SearchBox.ZIndex = 3
-SearchBox.Parent = Sidebar
-Corner(SearchBox, 10)
-Stroke(SearchBox, 0.72, 1)
-
-local NavList = Instance.new("ScrollingFrame")
-NavList.Size = UDim2.new(1, -16, 1, -196)
-NavList.Position = UDim2.new(0, 8, 0, 88)
-NavList.BackgroundTransparency = 1
-NavList.BorderSizePixel = 0
-NavList.ScrollBarThickness = 2
-NavList.CanvasSize = UDim2.new(0, 0, 0, 0)
-NavList.AutomaticCanvasSize = Enum.AutomaticSize.Y
-NavList.ZIndex = 3
-NavList.Parent = Sidebar
-
-local NavLayout = Instance.new("UIListLayout")
-NavLayout.Padding = UDim.new(0, 4)
-NavLayout.Parent = NavList
-
-local RateCard = Instance.new("Frame")
-RateCard.Size = UDim2.new(1, -16, 0, 100)
-RateCard.Position = UDim2.new(0, 8, 1, -108)
-RateCard.BackgroundColor3 = Palette.Card
-RateCard.BackgroundTransparency = 0.22
-RateCard.ZIndex = 3
-RateCard.Parent = Sidebar
-Corner(RateCard, 12)
-Stroke(RateCard, 0.65, 1)
-
-local RateHoney = Instance.new("TextLabel")
-RateHoney.Size = UDim2.new(1, -14, 0, 18)
-RateHoney.Position = UDim2.new(0, 9, 0, 6)
-RateHoney.BackgroundTransparency = 1
-RateHoney.Text = "+0 мёда"
-RateHoney.TextColor3 = Palette.Text
-RateHoney.Font = Enum.Font.GothamBold
-RateHoney.TextSize = 12.5
-RateHoney.TextXAlignment = Enum.TextXAlignment.Left
-RateHoney.TextTruncate = Enum.TextTruncate.AtEnd
-RateHoney.ZIndex = 4
-RateHoney.Parent = RateCard
-
-local RatePerHour = Instance.new("TextLabel")
-RatePerHour.Size = UDim2.new(1, -14, 0, 16)
-RatePerHour.Position = UDim2.new(0, 9, 0, 26)
-RatePerHour.BackgroundTransparency = 1
-RatePerHour.Text = "~0 / час"
-RatePerHour.TextColor3 = Palette.Accent2
-RatePerHour.Font = Enum.Font.GothamBold
-RatePerHour.TextSize = 12
-RatePerHour.TextXAlignment = Enum.TextXAlignment.Left
-RatePerHour.TextTruncate = Enum.TextTruncate.AtEnd
-RatePerHour.ZIndex = 4
-RatePerHour.Parent = RateCard
-
-local RateTime = Instance.new("TextLabel")
-RateTime.Size = UDim2.new(1, -14, 0, 16)
-RateTime.Position = UDim2.new(0, 9, 0, 46)
-RateTime.BackgroundTransparency = 1
-RateTime.Text = "Фарм: 00:00:00"
-RateTime.TextColor3 = Palette.SubText
-RateTime.Font = Enum.Font.Gotham
-RateTime.TextSize = 12
-RateTime.TextXAlignment = Enum.TextXAlignment.Left
-RateTime.TextTruncate = Enum.TextTruncate.AtEnd
-RateTime.ZIndex = 4
-RateTime.Parent = RateCard
-
-local KeyInfo = Instance.new("TextLabel")
-KeyInfo.Size = UDim2.new(1, -14, 0, 16)
-KeyInfo.Position = UDim2.new(0, 9, 0, 72)
-KeyInfo.BackgroundTransparency = 1
-KeyInfo.Text = "[RightShift] Меню"
-KeyInfo.TextColor3 = Palette.SubText
-KeyInfo.Font = Enum.Font.GothamMedium
-KeyInfo.TextSize = 12
-KeyInfo.TextXAlignment = Enum.TextXAlignment.Left
-KeyInfo.TextTruncate = Enum.TextTruncate.AtEnd
-KeyInfo.ZIndex = 4
-KeyInfo.Parent = RateCard
-
-local RightArea = Instance.new("Frame")
-RightArea.Size = UDim2.new(1, -192, 1, -16)
-RightArea.Position = UDim2.new(0, 184, 0, 8)
-RightArea.BackgroundTransparency = 1
-RightArea.ZIndex = 2
-RightArea.Parent = Main
-
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 76)
-TopBar.BackgroundColor3 = Palette.Card
-TopBar.BackgroundTransparency = 0.2
-TopBar.ZIndex = 3
-TopBar.Parent = RightArea
-Corner(TopBar, 14)
-Stroke(TopBar, 0.65, 1)
-
-local StatusDot = Instance.new("Frame")
-StatusDot.Size = UDim2.new(0, 10, 0, 10)
-StatusDot.Position = UDim2.new(0, 14, 0, 15)
-StatusDot.BackgroundColor3 = Palette.Warn
-StatusDot.BorderSizePixel = 0
-StatusDot.ZIndex = 4
-StatusDot.Parent = TopBar
-Corner(StatusDot, 5)
-
-local StatusLabel = Instance.new("TextLabel")
-StatusLabel.Size = UDim2.new(1, -96, 0, 22)
-StatusLabel.Position = UDim2.new(0, 30, 0, 9)
-StatusLabel.BackgroundTransparency = 1
-StatusLabel.Text = "Пауза • FSM: Idle"
-StatusLabel.TextColor3 = Palette.Text
-StatusLabel.Font = Enum.Font.GothamBold
-StatusLabel.TextSize = 13
-StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
-StatusLabel.TextTruncate = Enum.TextTruncate.AtEnd
-StatusLabel.ZIndex = 4
-StatusLabel.Parent = TopBar
-
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 40, 0, 40)
-MinBtn.Position = UDim2.new(1, -46, 0, 6)
-MinBtn.BackgroundColor3 = Palette.CardHover
-MinBtn.Text = "—"
-MinBtn.TextColor3 = Palette.Text
-MinBtn.Font = Enum.Font.GothamBold
-MinBtn.TextSize = 14
-MinBtn.ZIndex = 5
-MinBtn.Parent = TopBar
-Corner(MinBtn, 10)
-
-Core.Janitor:Add(MinBtn.MouseButton1Click:Connect(function()
-    Main.Visible = false
-    MiniPill.Visible = true
-end))
-Core.Janitor:Add(MiniPill.MouseButton1Click:Connect(function()
-    MiniPill.Visible = false
-    Main.Visible = true
-end))
-
-local BagBg = Instance.new("Frame")
-BagBg.Size = UDim2.new(1, -60, 0, 24)
-BagBg.Position = UDim2.new(0, 12, 0, 42)
-BagBg.BackgroundColor3 = Color3.fromRGB(11, 15, 24)
-BagBg.BorderSizePixel = 0
-BagBg.ZIndex = 4
-BagBg.Parent = TopBar
-Corner(BagBg, 9)
-Stroke(BagBg, 0.75, 1)
-
-local BagFill = Instance.new("Frame")
-BagFill.Size = UDim2.new(0, 0, 1, 0)
-BagFill.BackgroundColor3 = Palette.Accent
-BagFill.BorderSizePixel = 0
-BagFill.ZIndex = 4
-BagFill.Parent = BagBg
-Corner(BagFill, 9)
-
-local BagLabel = Instance.new("TextLabel")
-BagLabel.Size = UDim2.new(1, 0, 1, 0)
-BagLabel.BackgroundTransparency = 1
-BagLabel.Text = "Рюкзак: 0 / 0 (0%)"
-BagLabel.TextColor3 = Palette.Text
-BagLabel.Font = Enum.Font.GothamBold
-BagLabel.TextSize = 12
-BagLabel.TextTruncate = Enum.TextTruncate.AtEnd
-BagLabel.ZIndex = 5
-BagLabel.Parent = BagBg
-
-local PageContainer = Instance.new("Frame")
-PageContainer.Size = UDim2.new(1, 0, 1, -84)
-PageContainer.Position = UDim2.new(0, 0, 0, 84)
-PageContainer.BackgroundTransparency = 1
-PageContainer.ZIndex = 3
-PageContainer.Parent = RightArea
-
-UI.Pages = {}
-UI.ActivePage = nil
-UI._allRows = {}
-UI._rowSeq = 0
-
-function UI.CreatePage(id, icon, title)
-    local sf = Instance.new("ScrollingFrame")
-    sf.Name = "Page_" .. id
-    sf.Size = UDim2.new(1, 0, 1, 0)
-    sf.BackgroundTransparency = 1
-    sf.BorderSizePixel = 0
-    sf.ScrollBarThickness = 4
-    sf.ScrollBarImageColor3 = Palette.Accent2
-    sf.CanvasSize = UDim2.new(0, 0, 0, 0)
-    sf.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    sf.Visible = false
-    sf.ZIndex = 3
-    sf.Parent = PageContainer
-
-    local pad = Instance.new("UIPadding")
-    pad.PaddingRight = UDim.new(0, 6)
-    pad.PaddingBottom = UDim.new(0, 12)
-    pad.Parent = sf
-
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 7)
-    layout.SortOrder = Enum.SortOrder.LayoutOrder
-    layout.Parent = sf
-
-    local pageRec = {
-        id = id,
-        icon = icon,
-        title = title,
-        frame = sf,
-        navBtn = nil,
-        navInd = nil,
-        navTxt = nil,
-    }
-    table.insert(UI.Pages, pageRec)
-    return pageRec
-end
-
-local SearchPageRec = UI.CreatePage("search", "🔎", "Поиск")
-local EmptySearchLbl = Instance.new("TextLabel")
-EmptySearchLbl.Size = UDim2.new(1, 0, 0, 44)
-EmptySearchLbl.BackgroundTransparency = 1
-EmptySearchLbl.Text = "Ничего не найдено"
-EmptySearchLbl.TextColor3 = Palette.SubText
-EmptySearchLbl.Font = Enum.Font.GothamBold
-EmptySearchLbl.TextSize = 13
-EmptySearchLbl.Visible = false
-EmptySearchLbl.LayoutOrder = 99999
-EmptySearchLbl.ZIndex = 4
-EmptySearchLbl.Parent = SearchPageRec.frame
-
-function UI.SelectPage(targetFrame)
-    UI.ActivePage = targetFrame
-    SearchPageRec.frame.Visible = false
-    for _, p in ipairs(UI.Pages) do
-        if p.id ~= "search" then
-            local active = (p.frame == targetFrame)
-            p.frame.Visible = active
-            if p.navBtn then
-                p.navBtn.BackgroundTransparency = active and 0.76 or 1
-                p.navInd.Size = UDim2.new(0, 3, 0, active and 22 or 0)
-                p.navInd.Position = UDim2.new(0, 5, 0.5, active and -11 or 0)
-                p.navTxt.TextColor3 = active and Palette.Text or Palette.SubText
-            end
-        end
+    if App.Config.CollectTokens then
+        table.insert(entries, { name = "TOKENS", lit = true })
     end
-end
-
-function UI.BuildNav()
-    for _, p in ipairs(UI.Pages) do
-        if p.id ~= "search" then
-            local b = Instance.new("TextButton")
-            b.Size = UDim2.new(1, 0, 0, 40)
-            b.BackgroundColor3 = Palette.Accent
-            b.BackgroundTransparency = 1
-            b.Text = ""
-            b.AutoButtonColor = false
-            b.ZIndex = 4
-            b.Parent = NavList
-            Corner(b, 10)
-
-            local ind = Instance.new("Frame")
-            ind.Size = UDim2.new(0, 3, 0, 0)
-            ind.Position = UDim2.new(0, 5, 0.5, 0)
-            ind.BackgroundColor3 = Palette.Accent2
-            ind.BorderSizePixel = 0
-            ind.ZIndex = 5
-            ind.Parent = b
-            Corner(ind, 2)
-
-            local txt = Instance.new("TextLabel")
-            txt.Size = UDim2.new(1, -18, 1, 0)
-            txt.Position = UDim2.new(0, 15, 0, 0)
-            txt.BackgroundTransparency = 1
-            txt.Text = p.icon .. "  " .. p.title
-            txt.TextColor3 = Palette.SubText
-            txt.Font = Enum.Font.GothamBold
-            txt.TextSize = 12.5
-            txt.TextXAlignment = Enum.TextXAlignment.Left
-            txt.TextTruncate = Enum.TextTruncate.AtEnd
-            txt.ZIndex = 5
-            txt.Parent = b
-
-            p.navBtn = b
-            p.navInd = ind
-            p.navTxt = txt
-
-            Core.Janitor:Add(b.MouseButton1Click:Connect(function()
-                SearchBox.Text = ""
-                UI.SelectPage(p.frame)
-            end))
-        end
+    if App.Config.PopBubbles then
+        table.insert(entries, { name = "BUBBLES", lit = true })
     end
-end
+    if App.Config.AutoSprinkler then
+        table.insert(entries, { name = "SPRINKLER", lit = true })
+    end
+    if App.Config.UseConvertersInField then
+        local cList = {}
+        if App.Config.AutoMicro then table.insert(cList, "M") end
+        if App.Config.AutoHoneysuckle then table.insert(cList, "H") end
+        if App.Config.AutoCoconut then table.insert(cList, "C") end
+        table.insert(entries, { name = "CONVERTERS", sub = table.concat(cList, "/"), lit = true })
+    end
+    if App.Config.EnableSpeed then
+        table.insert(entries, { name = "SPEED", sub = tostring(App.Config.WalkSpeed), lit = true })
+    end
+    table.insert(entries, { name = "PATTERN", sub = tostring(App.Config.Pattern), lit = false })
 
-local function RegisterRow(inst, parentPage, searchable, title, sub)
-    UI._rowSeq = UI._rowSeq + 1
-    inst.LayoutOrder = UI._rowSeq
-    table.insert(UI._allRows, {
-        inst = inst,
-        parentPage = parentPage,
-        searchable = searchable == true,
-        order = UI._rowSeq,
-        searchKey = string.lower((title or "") .. " " .. (sub or "")),
-    })
-end
-
-Core.Janitor:Add(SearchBox:GetPropertyChangedSignal("Text"):Connect(function()
-    local q = string.lower((string.gsub(SearchBox.Text, "^%s*(.-)%s*$", "%1")))
-    if q == "" then
-        for _, r in ipairs(UI._allRows) do
-            r.inst.Parent = r.parentPage
-            r.inst.LayoutOrder = r.order
-            r.inst.Visible = true
-        end
-        EmptySearchLbl.Visible = false
-        SearchPageRec.frame.Visible = false
-        if UI.ActivePage then
-            UI.ActivePage.Visible = true
-        end
+    local sigParts = {}
+    for _, item in ipairs(entries) do
+        table.insert(sigParts, item.name .. ":" .. tostring(item.sub or "") .. ":" .. tostring(item.lit))
+    end
+    local sig = table.concat(sigParts, "|")
+    if not force and sig == lastHudSig then
         return
     end
+    lastHudSig = sig
 
-    for _, p in ipairs(UI.Pages) do
-        if p.id ~= "search" then
-            p.frame.Visible = false
-        end
+    for _, ch in ipairs(HudItemsHolder:GetChildren()) do
+        if ch:IsA("Frame") then ch:Destroy() end
     end
-    SearchPageRec.frame.Visible = true
 
-    local hitCount = 0
-    for _, r in ipairs(UI._allRows) do
-        if r.searchable and string.find(r.searchKey, q, 1, true) ~= nil then
-            hitCount = hitCount + 1
-            r.inst.Parent = SearchPageRec.frame
-            r.inst.LayoutOrder = r.order
-            r.inst.Visible = true
-        else
-            r.inst.Parent = r.parentPage
-            r.inst.LayoutOrder = r.order
-            r.inst.Visible = false
-        end
+    for _, item in ipairs(entries) do
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 22)
+        row.BackgroundColor3 = Glass.Card
+        row.BackgroundTransparency = item.lit and 0.45 or 0.72
+        row.ZIndex = 22
+        row.Parent = HudItemsHolder
+        Round(row, 8)
+
+        local dot = Instance.new("Frame")
+        dot.Size = UDim2.new(0, 6, 0, 6)
+        dot.Position = UDim2.new(0, 8, 0.5, -3)
+        dot.BackgroundColor3 = item.lit and Glass.ActiveDot or Glass.Dim
+        dot.ZIndex = 23
+        dot.Parent = row
+        Round(dot, 3)
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -24, 1, 0)
+        lbl.Position = UDim2.new(0, 20, 0, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = item.sub and (item.name .. " • " .. item.sub) or item.name
+        lbl.TextColor3 = item.lit and Glass.White or Glass.Silver
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 11.5
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.ZIndex = 23
+        lbl.Parent = row
     end
-    EmptySearchLbl.Visible = (hitCount == 0)
-end))
-
-function UI.AddSection(pageRec, title)
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 20)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = "  " .. string.upper(tostring(title))
-    lbl.TextColor3 = Palette.Accent2
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    lbl.ZIndex = 4
-    lbl.Parent = pageRec.frame
-    RegisterRow(lbl, pageRec.frame, false)
-    return lbl
 end
 
-function UI.AddToggle(pageRec, title, subtext, cfgKey, onChange)
-    local card = Instance.new("TextButton")
-    card.Size = UDim2.new(1, 0, 0, subtext and 52 or 44)
-    card.BackgroundColor3 = Palette.Card
-    card.BackgroundTransparency = 0.2
-    card.Text = ""
-    card.AutoButtonColor = false
-    card.ZIndex = 4
-    card.Parent = pageRec.frame
-    Corner(card, 12)
-    Stroke(card, 0.75, 1)
+-- B) MAIN FLOATING LIQUID GLASS WINDOW
+local RootOverlay = Instance.new("Frame")
+RootOverlay.Name = "AqumaeMainDock"
+RootOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
+RootOverlay.Position = UDim2.new(0.42, 0, 0.5, 0)
+RootOverlay.Size = UDim2.new(0, 420, 0, 470)
+RootOverlay.BackgroundTransparency = 1
+RootOverlay.ZIndex = 5
+RootOverlay.Parent = ScreenGui
 
-    local t1 = Instance.new("TextLabel")
-    t1.Size = UDim2.new(1, -74, 0, 20)
-    t1.Position = UDim2.new(0, 12, 0, subtext and 6 or 12)
-    t1.BackgroundTransparency = 1
-    t1.Text = tostring(title)
-    t1.TextColor3 = Palette.Text
-    t1.Font = Enum.Font.GothamBold
-    t1.TextSize = 12.5
-    t1.TextXAlignment = Enum.TextXAlignment.Left
-    t1.TextTruncate = Enum.TextTruncate.AtEnd
-    t1.ZIndex = 5
-    t1.Parent = card
+local PillHeader = Instance.new("Frame")
+PillHeader.Name = "BrandPill"
+PillHeader.AnchorPoint = Vector2.new(0.5, 0)
+PillHeader.Position = UDim2.new(0.5, 0, 0, 0)
+PillHeader.Size = UDim2.new(0, 248, 0, 52)
+PillHeader.BackgroundColor3 = Glass.Black
+PillHeader.BackgroundTransparency = 0.16
+PillHeader.ZIndex = 6
+PillHeader.Parent = RootOverlay
+Round(PillHeader, 26)
+Rim(PillHeader, 1.2, 0.45, Glass.White)
+ApplySheen(PillHeader, 20)
 
-    if subtext then
-        local t2 = Instance.new("TextLabel")
-        t2.Size = UDim2.new(1, -74, 0, 16)
-        t2.Position = UDim2.new(0, 12, 0, 28)
-        t2.BackgroundTransparency = 1
-        t2.Text = tostring(subtext)
-        t2.TextColor3 = Palette.SubText
-        t2.Font = Enum.Font.Gotham
-        t2.TextSize = 12
-        t2.TextXAlignment = Enum.TextXAlignment.Left
-        t2.TextTruncate = Enum.TextTruncate.AtEnd
-        t2.ZIndex = 5
-        t2.Parent = card
+local AvatarFrame = Instance.new("Frame")
+AvatarFrame.Size = UDim2.new(0, 36, 0, 36)
+AvatarFrame.Position = UDim2.new(0, 8, 0.5, -18)
+AvatarFrame.BackgroundColor3 = Glass.Card
+AvatarFrame.ZIndex = 7
+AvatarFrame.Parent = PillHeader
+Round(AvatarFrame, 18)
+Rim(AvatarFrame, 1.2, 0.35, Glass.White)
+
+local AvatarImg = Instance.new("ImageLabel")
+AvatarImg.Size = UDim2.new(1, -2, 1, -2)
+AvatarImg.Position = UDim2.new(0, 1, 0, 1)
+AvatarImg.BackgroundTransparency = 1
+AvatarImg.Image = ""
+AvatarImg.ZIndex = 8
+AvatarImg.Parent = AvatarFrame
+Round(AvatarImg, 17)
+
+App.Janitor:Spawn(function()
+    local ok, thumb = pcall(function()
+        return Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+    end)
+    if ok and type(thumb) == "string" and thumb ~= "" and AvatarImg and AvatarImg.Parent then
+        AvatarImg.Image = thumb
     end
+end)
 
-    local state = Core.Config[cfgKey] == true
+local BrandTitle = Instance.new("TextLabel")
+BrandTitle.Size = UDim2.new(1, -58, 1, 0)
+BrandTitle.Position = UDim2.new(0, 52, 0, 0)
+BrandTitle.BackgroundTransparency = 1
+BrandTitle.Text = "aqumae dlc"
+BrandTitle.TextColor3 = Glass.White
+BrandTitle.Font = Enum.Font.GothamBold
+BrandTitle.TextSize = 17
+BrandTitle.TextXAlignment = Enum.TextXAlignment.Left
+BrandTitle.ZIndex = 7
+BrandTitle.Parent = PillHeader
+
+local GlassIsland = Instance.new("Frame")
+GlassIsland.Name = "GlassControlIsland"
+GlassIsland.Position = UDim2.new(0, 0, 0, 66)
+GlassIsland.Size = UDim2.new(1, 0, 1, -66)
+GlassIsland.BackgroundColor3 = Glass.Black
+GlassIsland.BackgroundTransparency = tonumber(App.Config.GlassTransparency) or 0.16
+GlassIsland.ClipsDescendants = true
+GlassIsland.ZIndex = 6
+GlassIsland.Parent = RootOverlay
+Round(GlassIsland, 24)
+Rim(GlassIsland, 1.2, 0.50, Glass.Silver)
+ApplySheen(GlassIsland, 35)
+
+local PollenArea = Instance.new("Frame")
+PollenArea.Position = UDim2.new(0, 18, 1, -46)
+PollenArea.Size = UDim2.new(1, -36, 0, 32)
+PollenArea.BackgroundTransparency = 1
+PollenArea.ZIndex = 7
+PollenArea.Parent = GlassIsland
+
+local PollenCaption = Instance.new("TextLabel")
+PollenCaption.Size = UDim2.new(0.5, 0, 0, 14)
+PollenCaption.BackgroundTransparency = 1
+PollenCaption.Text = "POLLEN"
+PollenCaption.TextColor3 = Glass.Silver
+PollenCaption.Font = Enum.Font.GothamBold
+PollenCaption.TextSize = 10.5
+PollenCaption.TextXAlignment = Enum.TextXAlignment.Left
+PollenCaption.ZIndex = 8
+PollenCaption.Parent = PollenArea
+
+local PollenPctLbl = Instance.new("TextLabel")
+PollenPctLbl.Size = UDim2.new(0.5, 0, 0, 14)
+PollenPctLbl.Position = UDim2.new(0.5, 0, 0, 0)
+PollenPctLbl.BackgroundTransparency = 1
+PollenPctLbl.Text = "0%"
+PollenPctLbl.TextColor3 = Glass.White
+PollenPctLbl.Font = Enum.Font.GothamBold
+PollenPctLbl.TextSize = 10.5
+PollenPctLbl.TextXAlignment = Enum.TextXAlignment.Right
+PollenPctLbl.ZIndex = 8
+PollenPctLbl.Parent = PollenArea
+
+local PollenTrack = Instance.new("Frame")
+PollenTrack.Position = UDim2.new(0, 0, 0, 18)
+PollenTrack.Size = UDim2.new(1, 0, 0, 8)
+PollenTrack.BackgroundColor3 = Glass.Card
+PollenTrack.BackgroundTransparency = 0.25
+PollenTrack.ZIndex = 8
+PollenTrack.Parent = PollenArea
+Round(PollenTrack, 4)
+Rim(PollenTrack, 1, 0.72, Glass.Silver)
+
+local PollenFill = Instance.new("Frame")
+PollenFill.Size = UDim2.new(0, 0, 1, 0)
+PollenFill.BackgroundColor3 = Glass.White
+PollenFill.ZIndex = 9
+PollenFill.Parent = PollenTrack
+Round(PollenFill, 4)
+
+local TabBar = Instance.new("Frame")
+TabBar.Position = UDim2.new(0, 18, 0, 14)
+TabBar.Size = UDim2.new(1, -36, 0, 32)
+TabBar.BackgroundTransparency = 1
+TabBar.ZIndex = 7
+TabBar.Parent = GlassIsland
+
+local TabLay = Instance.new("UIListLayout")
+TabLay.FillDirection = Enum.FillDirection.Horizontal
+TabLay.Padding = UDim.new(0, 8)
+TabLay.Parent = TabBar
+
+local ScrollArea = Instance.new("ScrollingFrame")
+ScrollArea.Position = UDim2.new(0, 18, 0, 54)
+ScrollArea.Size = UDim2.new(1, -36, 1, -110)
+ScrollArea.BackgroundTransparency = 1
+ScrollArea.BorderSizePixel = 0
+ScrollArea.ScrollBarThickness = 2
+ScrollArea.ScrollBarImageColor3 = Glass.Silver
+ScrollArea.CanvasSize = UDim2.new(0, 0, 0, 0)
+ScrollArea.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ScrollArea.ZIndex = 7
+ScrollArea.Parent = GlassIsland
+
+local Pages, TabBtns = {}, {}
+
+local function CreatePage(name)
+    local holder = Instance.new("Frame")
+    holder.Name = name
+    holder.Size = UDim2.new(1, 0, 0, 0)
+    holder.AutomaticSize = Enum.AutomaticSize.Y
+    holder.BackgroundTransparency = 1
+    holder.Visible = false
+    holder.ZIndex = 7
+    holder.Parent = ScrollArea
+
+    local lay = Instance.new("UIListLayout")
+    lay.Padding = UDim.new(0, 8)
+    lay.Parent = holder
+    Pages[name] = holder
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 88, 1, 0)
+    btn.BackgroundColor3 = Glass.Card
+    btn.BackgroundTransparency = 0.55
+    btn.Text = name
+    btn.TextColor3 = Glass.Dim
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11.5
+    btn.ZIndex = 8
+    btn.Parent = TabBar
+    Round(btn, 10)
+    local st = Rim(btn, 1, 0.78, Glass.Silver)
+    TabBtns[name] = { btn = btn, stroke = st }
+
+    btn.MouseButton1Click:Connect(function()
+        for k, p in pairs(Pages) do
+            local act = (k == name)
+            p.Visible = act
+            TabBtns[k].btn.TextColor3 = act and Glass.White or Glass.Dim
+            TabBtns[k].btn.BackgroundTransparency = act and 0.22 or 0.60
+            TabBtns[k].stroke.Transparency = act and 0.40 or 0.80
+        end
+    end)
+
+    return holder
+end
+
+local function AddToggle(page, label, key, onChange)
+    local row = Instance.new("TextButton")
+    row.Size = UDim2.new(1, 0, 0, 42)
+    row.BackgroundColor3 = Glass.Card
+    row.BackgroundTransparency = 0.34
+    row.Text = ""
+    row.AutoButtonColor = false
+    row.ZIndex = 8
+    row.Parent = page
+    Round(row, 14)
+    Rim(row, 1, 0.72, Glass.Silver)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -68, 1, 0)
+    lbl.Position = UDim2.new(0, 14, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = Glass.White
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 13
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.ZIndex = 9
+    lbl.Parent = row
+
     local pill = Instance.new("Frame")
-    pill.Size = UDim2.new(0, 48, 0, 26)
-    pill.Position = UDim2.new(1, -58, 0.5, -13)
-    pill.BackgroundColor3 = state and Palette.Accent or Palette.OffPill
-    pill.BorderSizePixel = 0
-    pill.ZIndex = 5
-    pill.Parent = card
-    Corner(pill, 13)
-
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 20, 0, 20)
-    dot.Position = state and UDim2.new(1, -23, 0.5, -10) or UDim2.new(0, 3, 0.5, -10)
-    dot.BackgroundColor3 = Color3.new(1, 1, 1)
-    dot.BorderSizePixel = 0
-    dot.ZIndex = 6
-    dot.Parent = pill
-    Corner(dot, 10)
-
-    local function SyncVisual()
-        state = Core.Config[cfgKey] == true
-        pill.BackgroundColor3 = state and Palette.Accent or Palette.OffPill
-        dot.Position = state and UDim2.new(1, -23, 0.5, -10) or UDim2.new(0, 3, 0.5, -10)
-    end
-
-    if cfgKey then
-        UI._toggleSyncByCfgKey[cfgKey] = SyncVisual
-    end
-
-    Core.Janitor:Add(card.MouseButton1Click:Connect(function()
-        Core.Config[cfgKey] = not (Core.Config[cfgKey] == true)
-        SyncVisual()
-        if onChange then
-            onChange(Core.Config[cfgKey])
-        end
-    end))
-
-    RegisterRow(card, pageRec.frame, true, title, subtext)
-    return { sync = SyncVisual, card = card }
-end
-
-function UI.AddSlider(pageRec, title, minVal, maxVal, cfgKey, suffix, onChange, step)
-    local stp = tonumber(step) or 1
-    if stp <= 0 then stp = 1 end
-
-    local function SnapToStep(rawVal)
-        local clamped = math.clamp(rawVal, minVal, maxVal)
-        local snapped = minVal + math.floor(((clamped - minVal) / stp) + 0.5) * stp
-        snapped = math.clamp(snapped, minVal, maxVal)
-        if stp < 1 then
-            local mult = 10000
-            snapped = math.floor(snapped * mult + 0.5) / mult
-        else
-            snapped = math.floor(snapped + 0.5)
-        end
-        return snapped
-    end
-
-    local initVal = SnapToStep(tonumber(Core.Config[cfgKey]) or minVal)
-    Core.Config[cfgKey] = initVal
-
-    local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, 0, 0, 58)
-    card.BackgroundColor3 = Palette.Card
-    card.BackgroundTransparency = 0.2
-    card.ZIndex = 4
-    card.Parent = pageRec.frame
-    Corner(card, 12)
-    Stroke(card, 0.75, 1)
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -92, 0, 20)
-    lbl.Position = UDim2.new(0, 12, 0, 6)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = tostring(title)
-    lbl.TextColor3 = Palette.Text
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 12.5
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    lbl.ZIndex = 5
-    lbl.Parent = card
-
-    local badge = Instance.new("TextLabel")
-    badge.Size = UDim2.new(0, 72, 0, 20)
-    badge.Position = UDim2.new(1, -82, 0, 6)
-    badge.BackgroundColor3 = Color3.fromRGB(28, 40, 62)
-    badge.Text = FormatStepNumber(initVal, stp) .. tostring(suffix or "")
-    badge.TextColor3 = Palette.Accent2
-    badge.Font = Enum.Font.GothamBold
-    badge.TextSize = 12
-    badge.TextTruncate = Enum.TextTruncate.AtEnd
-    badge.ZIndex = 5
-    badge.Parent = card
-    Corner(badge, 7)
-
-    local hitArea = Instance.new("TextButton")
-    hitArea.Size = UDim2.new(1, -24, 0, 40)
-    hitArea.Position = UDim2.new(0, 12, 0, 18)
-    hitArea.BackgroundTransparency = 1
-    hitArea.Text = ""
-    hitArea.AutoButtonColor = false
-    hitArea.ZIndex = 5
-    hitArea.Parent = card
-
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(1, 0, 0, 8)
-    track.Position = UDim2.new(0, 0, 0.5, -4)
-    track.BackgroundColor3 = Color3.fromRGB(11, 15, 24)
-    track.BorderSizePixel = 0
-    track.ZIndex = 5
-    track.Parent = hitArea
-    Corner(track, 4)
-
-    local span = math.max(1e-6, maxVal - minVal)
-    local initRatio = math.clamp((initVal - minVal) / span, 0, 1)
-    local fill = Instance.new("Frame")
-    fill.Size = UDim2.new(initRatio, 0, 1, 0)
-    fill.BackgroundColor3 = Palette.Accent
-    fill.BorderSizePixel = 0
-    fill.ZIndex = 6
-    fill.Parent = track
-    Corner(fill, 4)
+    pill.Size = UDim2.new(0, 42, 0, 22)
+    pill.Position = UDim2.new(1, -54, 0.5, -11)
+    pill.BackgroundColor3 = App.Config[key] and Glass.Silver or Glass.Off
+    pill.ZIndex = 9
+    pill.Parent = row
+    Round(pill, 11)
 
     local knob = Instance.new("Frame")
-    knob.Size = UDim2.new(0, 18, 0, 18)
-    knob.Position = UDim2.new(initRatio, -9, 0.5, -9)
-    knob.BackgroundColor3 = Color3.new(1, 1, 1)
-    knob.BorderSizePixel = 0
-    knob.ZIndex = 7
-    knob.Parent = track
-    Corner(knob, 9)
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = App.Config[key] and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+    knob.BackgroundColor3 = App.Config[key] and Glass.Black or Glass.White
+    knob.ZIndex = 10
+    knob.Parent = pill
+    Round(knob, 8)
 
-    local dragging = false
-    local function SetFromX(xScreen)
-        local w = math.max(1, track.AbsoluteSize.X)
-        local rel = math.clamp((xScreen - track.AbsolutePosition.X) / w, 0, 1)
-        local val = SnapToStep(minVal + span * rel)
-        Core.Config[cfgKey] = val
-        local ratio = math.clamp((val - minVal) / span, 0, 1)
-        fill.Size = UDim2.new(ratio, 0, 1, 0)
-        knob.Position = UDim2.new(ratio, -9, 0.5, -9)
-        badge.Text = FormatStepNumber(val, stp) .. tostring(suffix or "")
-        if onChange then
-            onChange(val)
-        end
-    end
-
-    Core.Janitor:Add(hitArea.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            SetFromX(inp.Position.X)
-        end
-    end))
-
-    table.insert(ActiveInputChangedCbs, function(inp)
-        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            SetFromX(inp.Position.X)
-        end
+    row.MouseButton1Click:Connect(function()
+        App.Config[key] = not App.Config[key]
+        local on = App.Config[key]
+        pill.BackgroundColor3 = on and Glass.Silver or Glass.Off
+        knob.Position = on and UDim2.new(1, -19, 0.5, -8) or UDim2.new(0, 3, 0.5, -8)
+        knob.BackgroundColor3 = on and Glass.Black or Glass.White
+        App.SaveConfig()
+        RebuildActiveHud()
+        if onChange then onChange(on) end
     end)
-
-    table.insert(ActiveInputEndedCbs, function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-
-    RegisterRow(card, pageRec.frame, true, title, suffix)
 end
 
-function UI.AddSelector(pageRec, title, options, currentVal, onSelect)
-    local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, 0, 0, 46)
-    card.BackgroundColor3 = Palette.Card
-    card.BackgroundTransparency = 0.2
-    card.ZIndex = 4
-    card.Parent = pageRec.frame
-    Corner(card, 12)
-    Stroke(card, 0.75, 1)
+local function AddCycle(page, label, options, key, onChange)
+    local row = Instance.new("TextButton")
+    row.Size = UDim2.new(1, 0, 0, 42)
+    row.BackgroundColor3 = Glass.Card
+    row.BackgroundTransparency = 0.34
+    row.Text = ""
+    row.AutoButtonColor = false
+    row.ZIndex = 8
+    row.Parent = page
+    Round(row, 14)
+    Rim(row, 1, 0.72, Glass.Silver)
 
     local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -104, 1, 0)
-    lbl.Position = UDim2.new(0, 12, 0, 0)
+    lbl.Size = UDim2.new(1, -28, 1, 0)
+    lbl.Position = UDim2.new(0, 14, 0, 0)
     lbl.BackgroundTransparency = 1
-    lbl.Text = tostring(title) .. ": " .. tostring(currentVal)
-    lbl.TextColor3 = Palette.Text
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 12.5
+    lbl.Text = label .. "  •  " .. tostring(App.Config[key])
+    lbl.TextColor3 = Glass.White
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = 13
     lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextTruncate = Enum.TextTruncate.AtEnd
-    lbl.ZIndex = 5
-    lbl.Parent = card
+    lbl.ZIndex = 9
+    lbl.Parent = row
 
     local idx = 1
-    for i, opt in ipairs(options) do
-        if opt == currentVal then
+    for i, v in ipairs(options) do
+        if v == App.Config[key] then
             idx = i
             break
         end
     end
 
-    local function StepOpt(dir)
-        idx = ((idx - 1 + dir) % #options) + 1
-        local val = options[idx]
-        lbl.Text = tostring(title) .. ": " .. tostring(val)
-        if onSelect then
-            onSelect(val)
-        end
-    end
-
-    local function MakeStepBtn(sym, offsetX, dir)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(0, 40, 0, 40)
-        btn.Position = UDim2.new(1, offsetX, 0.5, -20)
-        btn.BackgroundColor3 = Palette.CardHover
-        btn.Text = sym
-        btn.TextColor3 = Palette.Accent2
-        btn.Font = Enum.Font.GothamBold
-        btn.TextSize = 14
-        btn.ZIndex = 5
-        btn.Parent = card
-        Corner(btn, 10)
-        Core.Janitor:Add(btn.MouseButton1Click:Connect(function()
-            StepOpt(dir)
-        end))
-    end
-
-    MakeStepBtn("<", -86, -1)
-    MakeStepBtn(">", -42, 1)
-
-    RegisterRow(card, pageRec.frame, true, title, table.concat(options, " "))
+    row.MouseButton1Click:Connect(function()
+        idx = (idx % #options) + 1
+        App.Config[key] = options[idx]
+        lbl.Text = label .. "  •  " .. tostring(App.Config[key])
+        App.SaveConfig()
+        RebuildActiveHud()
+        if onChange then onChange(App.Config[key]) end
+    end)
 end
 
-function UI.AddButton(pageRec, title, onClick)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, 0, 0, 42)
-    btn.BackgroundColor3 = Palette.Accent
-    btn.BackgroundTransparency = 0.16
-    btn.Text = tostring(title)
-    btn.TextColor3 = Palette.Text
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 12.5
-    btn.TextTruncate = Enum.TextTruncate.AtEnd
-    btn.ZIndex = 4
-    btn.Parent = pageRec.frame
-    Corner(btn, 11)
-    Stroke(btn, 0.35, 1, Palette.Accent2)
-    Core.Janitor:Add(btn.MouseButton1Click:Connect(function()
-        if onClick then
-            onClick()
-        end
-    end))
-    RegisterRow(btn, pageRec.frame, true, title, "")
-    return btn
-end
+local pMain = CreatePage("FARM")
+local pConv = CreatePage("CONVERT")
+local pMove = CreatePage("SPEED")
+local pHud = CreatePage("GLASS")
 
-local PageFarm = UI.CreatePage("farm", "⚡", "Фарм")
-local PageCombat = UI.CreatePage("combat", "⚔️", "Бой / Грибы")
-local PageToys = UI.CreatePage("toys", "🎁", "Тои / Плант.")
-local PageMove = UI.CreatePage("move", "⚙️", "Скорость / UI")
-local PageLogs = UI.CreatePage("logs", "📋", "Логи")
-local PageStatus = UI.CreatePage("status", "🧭", "Статус")
+Pages.FARM.Visible = true
+TabBtns.FARM.btn.TextColor3 = Glass.White
+TabBtns.FARM.btn.BackgroundTransparency = 0.22
+TabBtns.FARM.stroke.Transparency = 0.40
 
-UI.BuildNav()
-UI.SelectPage(PageFarm.frame)
-
--- Farm Page
-UI.AddSection(PageFarm, "Режим")
-UI.AddToggle(PageFarm, "Dry-Run режим", "remote'и не отправляются (движение работает)", "DryRun", function(v)
-    UI.Notify("Dry-Run", v and "Включён (движение работает)" or "Выключен")
-end)
-
-UI.AddToggle(PageFarm, "Запустить Auto Farm", "Поле, паттерн, сбор, конвертация и задачи", "AutoFarm", function(v)
-    Telemetry.OnFarmToggle(v)
+AddToggle(pMain, "AUTO FARM", "AutoFarm", function(v)
     if v then
-        FarmFSM.Transition("EnsureHive")
-        Core.Log("INFO", "Auto Farm включён (" .. Core.Config.SelectedField .. " / " .. Core.Config.Pattern .. ")")
-        UI.Notify("Auto Farm", "Запущен: " .. Core.Config.SelectedField)
+        Collector.EnsureEquipped()
+        Farm.State = "GoField"
     else
-        Mover.Cancel()
-        if not Core.Config.EnableSpeed then
-            SpeedModule.RestoreToChar()
-        end
-        FarmFSM.Transition("Idle")
-        Core.Log("INFO", "Auto Farm остановлен")
-        UI.Notify("Auto Farm", "Остановлен")
+        Mover.Release()
+        Farm.State = "Idle"
     end
 end)
+AddToggle(pMain, "AUTO DIG", "AutoDig")
+AddToggle(pMain, "TOKENS", "CollectTokens")
+AddToggle(pMain, "BUBBLES", "PopBubbles")
+AddToggle(pMain, "SPRINKLER", "AutoSprinkler")
+AddCycle(pMain, "FIELD", { "Blue Flower Field", "Pine Tree Forest", "Bamboo Field", "Coconut Field", "Mountain Top Field", "Pumpkin Patch", "Pepper Patch" }, "SelectedField")
+AddCycle(pMain, "PATTERNS", { "DenseSnake", "Snake", "Spiral", "Orbit" }, "Pattern")
 
-local fieldChoices = {}
-for _, f in ipairs(FALLBACK_FIELDS) do
-    table.insert(fieldChoices, f.name)
-end
-UI.AddSelector(PageFarm, "Поле", fieldChoices, Core.Config.SelectedField, function(val)
-    Core.Config.SelectedField = val
-    FarmFSM.ResetFieldFlags()
+AddToggle(pConv, "CONVERTERS IN FIELD", "UseConvertersInField")
+AddToggle(pConv, "MICRO-CONVERTER", "AutoMicro")
+AddToggle(pConv, "HONEYSUCKLE", "AutoHoneysuckle")
+AddToggle(pConv, "COCONUT", "AutoCoconut")
+AddToggle(pConv, "HIVE FALLBACK", "HiveConvertFallback")
+AddCycle(pConv, "CONVERT AT %", { 75, 85, 95, 100 }, "ConvertAt")
+
+AddToggle(pMove, "CUSTOM WALKSPEED", "EnableSpeed")
+AddCycle(pMove, "WALKSPEED", { 32, 48, 64, 80 }, "WalkSpeed")
+AddCycle(pMove, "TWEEN SPEED", { 50, 65, 72, 88 }, "TweenSpeed")
+
+AddToggle(pHud, "TOP-RIGHT ACTIVE HUD", "ShowActiveHud")
+AddCycle(pHud, "GLASS OPACITY", { 0.08, 0.16, 0.26, 0.38 }, "GlassTransparency", function(val)
+    GlassIsland.BackgroundTransparency = val
 end)
 
-UI.AddSelector(PageFarm, "Паттерн", { "Snake", "Spiral", "Orbit" }, Core.Config.Pattern, function(val)
-    Core.Config.Pattern = val
-    FarmFSM._patternStep = 0
-end)
-
-UI.AddSection(PageFarm, "Сбор и улей")
-UI.AddToggle(PageFarm, "Собирать токены", nil, "CollectTokens")
-UI.AddToggle(PageFarm, "Лопать пузыри", nil, "PopBubbles")
-UI.AddToggle(PageFarm, "Авто-спринклер", "Ставится на поле с проверкой", "AutoSprinkler", function(v)
-    if v then FarmFSM._sprinklerRetries = 0 end
-end)
-UI.AddToggle(PageFarm, "Авто-копание", "На поле или у гриба при активном сборе", "AutoDig")
-UI.AddSlider(PageFarm, "Интервал копания", 0.25, 2.0, "DigInterval", " с", nil, 0.05)
-UI.AddToggle(PageFarm, "Авто-занятие улья", nil, "AutoClaimHive")
-
-UI.AddSection(PageFarm, "Конвертация и расходники")
-UI.AddSlider(PageFarm, "Конвертация при", 50, 100, "ConvertAt", "%", nil, 1)
-UI.AddToggle(PageFarm, "Micro-Converter", "До ухода на конвертацию", "AutoMicro")
-UI.AddToggle(PageFarm, "Honeysuckle", nil, "AutoHoneysuckle")
-UI.AddToggle(PageFarm, "Coconut", nil, "AutoCoconut")
-UI.AddToggle(PageFarm, "Авто-бусты", "Blue Extract, Oil, Enzymes, Glitter", "AutoBuffs")
-
--- Combat Page
-UI.AddSection(PageCombat, "Puffshrooms")
-UI.AddToggle(PageCombat, "Фармить Puffshrooms", "Грибы с наименьшим уровнем <= лимита", "FarmPuffshrooms")
-UI.AddSlider(PageCombat, "Макс. уровень гриба", 1, 20, "MaxPuffLvl", " ур.", nil, 1)
-
-UI.AddSection(PageCombat, "Боссы и мобы")
-UI.AddToggle(PageCombat, "Werewolf", nil, "KillWerewolf")
-UI.AddToggle(PageCombat, "Spider", nil, "KillSpider")
-UI.AddToggle(PageCombat, "Mantis", nil, "KillMantis")
-UI.AddToggle(PageCombat, "Scorpion", nil, "KillScorpion")
-UI.AddToggle(PageCombat, "King Beetle", "Вход только при спавне босса", "KillKingBeetle")
-UI.AddToggle(PageCombat, "Tunnel Bear", "Вход только при спавне босса", "KillTunnelBear")
-UI.AddSlider(PageCombat, "Высота зависания", 8, 22, "HoverHeight", " st", nil, 1)
-
--- Toys / Planters Page
-UI.AddSection(PageToys, "Диспенсеры и Beesmas")
-UI.AddToggle(PageToys, "Wealth Clock", nil, "AutoClock")
-UI.AddToggle(PageToys, "Бесплатные диспенсеры", "Отдельные кулдауны на каждый", "AutoDispensers")
-UI.AddToggle(PageToys, "Ant Pass и Robo Pass", nil, "AutoPasses")
-UI.AddToggle(PageToys, "Игрушки Beesmas", nil, "AutoBeesmasToys")
-UI.AddButton(PageToys, "Сбросить таймеры диспенсеров", function()
-    Scheduler.DelayTask("WealthClock", 0)
-    for _, def in ipairs(DISPENSER_DEFS) do
-        Scheduler.DelayTask(def.key, 0)
-    end
-    for _, p in ipairs(PASS_DEFS) do
-        Scheduler.DelayTask(p.key, 0)
-    end
-    for _, b in ipairs(BEESMAS_DEFS) do
-        Scheduler.DelayTask(b.key, 0)
-    end
-    UI.Notify("Диспенсеры", "Таймеры сброшены")
-end)
-
-UI.AddSection(PageToys, "Плантаторы")
-UI.AddToggle(PageToys, "Плантаторы", "Сбор созревших при наличии поддержки", "AutoPlanters")
-
--- Speed / UI Page
-UI.AddSection(PageMove, "Скорость (выкл. по умолчанию)")
-UI.AddToggle(PageMove, "Кастомная скорость", "Восстанавливает исходную при выкл.", "EnableSpeed", function(v)
-    if v then
-        if SpeedModule.OrigWalkSpeed == nil then
-            local char = LocalPlayer.Character
-            local hum = char and char:FindFirstChildOfClass("Humanoid")
-            if hum then
-                SpeedModule.OrigWalkSpeed = hum.WalkSpeed
-                SpeedModule.OrigJumpPower = hum.JumpPower
-            end
-        end
-    else
-        SpeedModule.RestoreToChar(LocalPlayer.Character)
+local dragging, dragStart, startPos = false, nil, nil
+PillHeader.InputBegan:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        dragStart = inp.Position
+        startPos = RootOverlay.Position
     end
 end)
-UI.AddSlider(PageMove, "WalkSpeed", 16, 90, "WalkSpeed", "", nil, 1)
-UI.AddSlider(PageMove, "JumpPower", 50, 140, "JumpPower", "", nil, 1)
-UI.AddSlider(PageMove, "TweenSpeed", 20, 100, "TweenSpeed", "", nil, 1)
-
-UI.AddSection(PageMove, "Стекло, FPS и конфиг")
-UI.AddSlider(PageMove, "Прозрачность стекла", 0, 55, "GlassPercent", "%", function(v)
-    UI.ApplyGlassPercent(v)
-end, 1)
-
-local origShadows = Lighting.GlobalShadows
-local origFogEnd = Lighting.FogEnd
-local boostedEmitters = {}
-
-UI.AddToggle(PageMove, "FPS Booster", "Пошагово без фриза и с восстановлением", "FpsBoost", function(v)
-    Core.Janitor:Spawn(function()
-        local okFps, errFps = pcall(function()
-            Lighting.GlobalShadows = v and false or origShadows
-            Lighting.FogEnd = v and 9e9 or origFogEnd
-            if v then
-                table.clear(boostedEmitters)
-                local list = workspace:GetDescendants()
-                for idx, obj in ipairs(list) do
-                    if not Core.Alive() then return end
-                    if (obj:IsA("ParticleEmitter") or obj:IsA("Trail")) and obj.Enabled then
-                        local parentName = obj.Parent and obj.Parent.Name or ""
-                        if parentName ~= "Bubble" then
-                            boostedEmitters[obj] = true
-                            obj.Enabled = false
-                        end
-                    end
-                    if idx % 350 == 0 then
-                        task.wait()
-                    end
-                end
-            else
-                local i = 0
-                for obj, wasOn in pairs(boostedEmitters) do
-                    if wasOn and obj and obj.Parent then
-                        pcall(function() obj.Enabled = true end)
-                    end
-                    i = i + 1
-                    if i % 350 == 0 then
-                        task.wait()
-                    end
-                end
-                table.clear(boostedEmitters)
-            end
-        end)
-        if not okFps then
-            Core.Log("ERR", "FPS Booster ошибка: " .. tostring(errFps), 3)
-        end
-        UI.Notify("FPS Booster", v and "Включён" or "Восстановлено")
-    end)
-end)
-
-UI.AddButton(PageMove, "Сохранить конфиг", function()
-    if Core.SaveConfig() then
-        UI.Notify("Конфиг", "Сохранено")
-    else
-        UI.Notify("Конфиг", "Сохранение недоступно")
+UserInputService.InputChanged:Connect(function(inp)
+    if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+        local d = inp.Position - dragStart
+        local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1920, 1080)
+        local targetX = math.clamp(startPos.X.Offset + d.X, 220, math.max(220, vp.X - 220))
+        local targetY = math.clamp(startPos.Y.Offset + d.Y, 240, math.max(240, vp.Y - 240))
+        RootOverlay.Position = UDim2.new(0, targetX, 0, targetY)
     end
 end)
-
-UI.AddButton(PageMove, "Лететь на выбранное поле", function()
-    Core.Janitor:Spawn(function()
-        Mover.MoveTo(FarmFSM.GetFieldInfo().cf, { force = true, timeout = 18 })
-    end)
-end)
-
-UI.AddButton(PageMove, "Лететь на свой улей", function()
-    Core.Janitor:Spawn(function()
-        local h = FarmFSM.GetOwnedHive()
-        local cf = GetHiveConvertCFrame(h)
-        if cf then
-            Mover.MoveTo(cf, { force = true, timeout = 18 })
-        else
-            UI.Notify("Улей", "Свой улей не найден")
-        end
-    end)
-end)
-
--- Logs Page with AutomaticSize.Y and level tags
-local logFilter = "ALL"
-UI.AddSelector(PageLogs, "Фильтр логов", { "ALL", "INFO", "WARN", "ERR", "DRY" }, logFilter, function(val)
-    logFilter = val
-    UI.RefreshLogs()
-end)
-UI.AddButton(PageLogs, "Очистить логи", function()
-    Core.ClearLogs()
-    UI.RefreshLogs()
-end)
-
-local LogBoxCard = Instance.new("Frame")
-LogBoxCard.Size = UDim2.new(1, 0, 0, 0)
-LogBoxCard.AutomaticSize = Enum.AutomaticSize.Y
-LogBoxCard.BackgroundColor3 = Palette.Card
-LogBoxCard.BackgroundTransparency = 0.2
-LogBoxCard.ZIndex = 4
-LogBoxCard.Parent = PageLogs.frame
-Corner(LogBoxCard, 12)
-Stroke(LogBoxCard, 0.75, 1)
-RegisterRow(LogBoxCard, PageLogs.frame, false)
-
-local LogTextLbl = Instance.new("TextLabel")
-LogTextLbl.Size = UDim2.new(1, -16, 0, 0)
-LogTextLbl.AutomaticSize = Enum.AutomaticSize.Y
-LogTextLbl.Position = UDim2.new(0, 8, 0, 8)
-LogTextLbl.BackgroundTransparency = 1
-LogTextLbl.Text = "Логов пока нет"
-LogTextLbl.TextColor3 = Palette.Text
-LogTextLbl.Font = Enum.Font.Code
-LogTextLbl.TextSize = 12
-LogTextLbl.TextXAlignment = Enum.TextXAlignment.Left
-LogTextLbl.TextYAlignment = Enum.TextYAlignment.Top
-LogTextLbl.TextWrapped = true
-LogTextLbl.ZIndex = 5
-LogTextLbl.Parent = LogBoxCard
-
-local LogPad = Instance.new("UIPadding")
-LogPad.PaddingBottom = UDim.new(0, 12)
-LogPad.Parent = LogBoxCard
-
-function UI.RefreshLogs()
-    local lines = {}
-    for _, entry in ipairs(Core.Logs) do
-        if logFilter == "ALL" or entry.level == logFilter then
-            table.insert(lines, entry.formatted)
-        end
-    end
-    if #lines == 0 then
-        LogTextLbl.Text = "Нет записей для фильтра: " .. logFilter
-    else
-        LogTextLbl.Text = table.concat(lines, "\n")
-    end
-end
-
-Core.AddLogListener(function()
-    if PageLogs.frame.Visible then
-        UI.RefreshLogs()
+UserInputService.InputEnded:Connect(function(inp)
+    if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
     end
 end)
-
--- Status Page
-UI.AddButton(PageStatus, "Перепроверить Resolver сейчас", function()
-    Resolver.ResolveAll(true)
-    UI.RefreshStatus()
-    UI.Notify("Resolver", "Проверка завершена")
-end)
-
-local StatusCard = Instance.new("Frame")
-StatusCard.Size = UDim2.new(1, 0, 0, 0)
-StatusCard.AutomaticSize = Enum.AutomaticSize.Y
-StatusCard.BackgroundColor3 = Palette.Card
-StatusCard.BackgroundTransparency = 0.2
-StatusCard.ZIndex = 4
-StatusCard.Parent = PageStatus.frame
-Corner(StatusCard, 12)
-Stroke(StatusCard, 0.75, 1)
-RegisterRow(StatusCard, PageStatus.frame, false)
-
-local StatusListLbl = Instance.new("TextLabel")
-StatusListLbl.Size = UDim2.new(1, -16, 0, 0)
-StatusListLbl.AutomaticSize = Enum.AutomaticSize.Y
-StatusListLbl.Position = UDim2.new(0, 8, 0, 8)
-StatusListLbl.BackgroundTransparency = 1
-StatusListLbl.Text = "Загрузка статуса..."
-StatusListLbl.TextColor3 = Palette.Text
-StatusListLbl.Font = Enum.Font.Code
-StatusListLbl.TextSize = 12
-StatusListLbl.TextXAlignment = Enum.TextXAlignment.Left
-StatusListLbl.TextYAlignment = Enum.TextYAlignment.Top
-StatusListLbl.TextWrapped = true
-StatusListLbl.ZIndex = 5
-StatusListLbl.Parent = StatusCard
-
-local StatusPad = Instance.new("UIPadding")
-StatusPad.PaddingBottom = UDim.new(0, 12)
-StatusPad.Parent = StatusCard
-
-function UI.RefreshStatus()
-    local keys = {}
-    for k in pairs(Resolver.Entries) do
-        table.insert(keys, k)
-    end
-    table.sort(keys)
-
-    local lines = {
-        string.format("FSM: %s | DryRun: %s | AutoFarm: %s", FarmFSM.State, tostring(Core.Config.DryRun), tostring(Core.Config.AutoFarm)),
-        "--- RESOLVER ---",
-    }
-    for _, k in ipairs(keys) do
-        local e = Resolver.Entries[k]
-        local mark = e.resolved and "[OK]" or "[ERR]"
-        table.insert(lines, string.format("%s %s -> %s", mark, k, e.statusText))
-    end
-
-    table.insert(lines, "--- CIRCUIT BREAKERS ---")
-    for _, rk in ipairs({ "ToolCollect", "PlayerActivesCommand", "PlayerHiveCommand", "ClaimHive", "ToyEvent" }) do
-        table.insert(lines, string.format("%s: %s", rk, Remotes.GetStatus(rk)))
-    end
-
-    StatusListLbl.Text = table.concat(lines, "\n")
-end
-
-Resolver.AddListener(function()
-    if PageStatus.frame.Visible then
-        UI.RefreshStatus()
-    end
-end)
-
-local function AttachDrag(handleFrame, targetFrame)
-    local dragging = false
-    local dragStartPos = nil
-    local frameStartPos = nil
-
-    Core.Janitor:Add(handleFrame.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStartPos = inp.Position
-            frameStartPos = targetFrame.Position
-        end
-    end))
-
-    table.insert(ActiveInputChangedCbs, function(inp)
-        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            local delta = inp.Position - dragStartPos
-            local vp = ScreenGui.AbsoluteSize
-            local w = targetFrame.AbsoluteSize.X
-            local h = targetFrame.AbsoluteSize.Y
-            local maxOffX = math.max(0, (vp.X - w) * 0.5)
-            local maxOffY = math.max(0, (vp.Y - h) * 0.5)
-            local nx = math.clamp(frameStartPos.X.Offset + delta.X, -maxOffX, maxOffX)
-            local ny = math.clamp(frameStartPos.Y.Offset + delta.Y, -maxOffY, maxOffY)
-            targetFrame.Position = UDim2.new(0.5, nx, 0.5, ny)
-        end
-    end)
-
-    table.insert(ActiveInputEndedCbs, function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-end
-
-AttachDrag(BrandBox, Main)
-AttachDrag(TopBar, Main)
-
-Core.Janitor:Add(UserInputService.InputBegan:Connect(function(inp, gp)
-    if not Core.Alive() then return end
+UserInputService.InputBegan:Connect(function(inp, gp)
     if not gp and inp.KeyCode == Enum.KeyCode.RightShift then
-        Main.Visible = not Main.Visible
-        MiniPill.Visible = false
-        if Main.Visible and PageLogs.frame.Visible then
-            UI.RefreshLogs()
-        elseif Main.Visible and PageStatus.frame.Visible then
-            UI.RefreshStatus()
-        end
-    end
-end))
-
-Core.Janitor:Spawn(function()
-    while Core.Alive() do
-        local okTel, errTel = pcall(function()
-            local tel = Telemetry.Step()
-
-            if Core.Config.DryRun then
-                StatusLabel.Text = "DRY-RUN • FSM: " .. FarmFSM.State
-                StatusDot.BackgroundColor3 = Palette.Warn
-            elseif Core.Config.AutoFarm then
-                StatusLabel.Text = "Фарм • FSM: " .. FarmFSM.State
-                StatusDot.BackgroundColor3 = (FarmFSM.State == "Error") and Palette.Err or Palette.Ok
-            else
-                StatusLabel.Text = "Пауза • FSM: " .. FarmFSM.State
-                StatusDot.BackgroundColor3 = Palette.SubText
-            end
-
-            BagLabel.Text = string.format(
-                "Рюкзак: %s / %s (%d%%)",
-                FormatCompact(tel.pollen),
-                FormatCompact(tel.capacity),
-                math.floor(tel.pct)
-            )
-            BagFill.Size = UDim2.new(tel.pct / 100, 0, 1, 0)
-
-            local hrs = math.floor(tel.farmSec / 3600)
-            local mins = math.floor((tel.farmSec % 3600) / 60)
-            local secs = tel.farmSec % 60
-            RateHoney.Text = "+" .. FormatCompact(tel.gained) .. " мёда"
-            RatePerHour.Text = "~" .. FormatCompact(tel.perHour) .. " / час"
-            RateTime.Text = string.format("Фарм: %02d:%02d:%02d", hrs, mins, secs)
-
-            if Main.Visible then
-                if PageLogs.frame.Visible then
-                    UI.RefreshLogs()
-                elseif PageStatus.frame.Visible then
-                    UI.RefreshStatus()
-                end
-            end
-        end)
-        if not okTel then
-            Core.Log("ERR", "Ошибка цикла телеметрии: " .. tostring(errTel), 5)
-        end
-
-        task.wait(0.45)
+        RootOverlay.Visible = not RootOverlay.Visible
     end
 end)
 
-Core.Log("INFO", "AQUA OS v8.2 инициализирован")
-UI.Notify("AQUA OS v8.2 готов", "Фиксы якоря, боя, статуса, грибов и токенов")
+RebuildActiveHud(true)
+
+App.Janitor:Spawn(function()
+    while App.Alive() do
+        local pol, cap = Farm.GetStats()
+        local ratio = math.clamp(pol / cap, 0, 1)
+        local pct = math.floor(ratio * 100)
+        PollenPctLbl.Text = string.format("%d%%", pct)
+        PollenFill.Size = UDim2.new(ratio, 0, 1, 0)
+        RebuildActiveHud(false)
+        task.wait(0.35)
+    end
+end)
+
+App.Log("INFO", "aqumae dlc загружен")
