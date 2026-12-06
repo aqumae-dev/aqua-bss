@@ -150,6 +150,7 @@ App.DefaultConfig = {
     SelectedField = "Pine Tree Forest",
     AutoDig = false,
     DigInterval = 0.08,
+    VirtualMouseDig = false,  -- ВЫКЛ: чистый Auto-Dig через Remote/Activate не мешает инвентарю и магазинам!
     AutoSprinkler = true,
     SprinklerCount = 1,
     FarmUnderClouds = true,   -- Фарм под тучами (+25% пыльцы и реген цветов)
@@ -254,8 +255,9 @@ App.DefaultConfig = {
     WebhookUrl = "",
     WebhookIntervalMin = 30,
 
-    -- Visual & Custom GIF
+    -- Visual & Live Animated Backgrounds
     BgTheme = "OceanFrost",
+    LiveBgPreset = "OceanBiolum", -- 7 встроенных живых 60 FPS фонов без папок!
     CustomBgSource = "",
     SpriteCols = 1,
     SpriteRows = 1,
@@ -740,7 +742,31 @@ function Collector.EnsureEquipped()
     return nil
 end
 
--- ПРОВЕРЕННЫЙ БЫСТРЫЙ AUTO-DIG: быстрый импульс down -> 0.03s -> up каждые 0.08s + ClickEvent + ToolCollect
+-- Кэш ClickEvent на персонаже (чтобы не сканировать GetDescendants каждый кадр)
+local cachedClickChar, cachedClickEv = nil, nil
+local function getCharacterClickEvent(char, tool)
+    if tool then
+        local ev = tool:FindFirstChild("ClickEvent", true) or tool:FindFirstChildWhichIsA("RemoteEvent", true)
+        if ev and ev:IsA("RemoteEvent") then return ev end
+    end
+    if cachedClickChar == char and cachedClickEv and cachedClickEv.Parent then
+        return cachedClickEv
+    end
+    cachedClickChar = char
+    cachedClickEv = nil
+    if char then
+        local ev = char:FindFirstChild("ClickEvent", true)
+        if ev and ev:IsA("RemoteEvent") then
+            cachedClickEv = ev
+            return ev
+        end
+    end
+    return nil
+end
+
+-- МАКСИМАЛЬНО ПРАВИЛЬНЫЙ AUTO-DIG:
+-- Бьёт напрямую через ToolCollect + ClickEvent + tool:Activate() БЕЗ захвата мыши!
+-- Работает 100% даже когда открыт инвентарь, магазин, квесты, GUI или свернуто окно!
 function Collector.Swing()
     if not App.Config.AutoDig then
         releaseSafeMouse()
@@ -753,9 +779,32 @@ function Collector.Swing()
     if (now - Collector.LastSwing) < (baseIv + jitter) then return false end
     Collector.LastSwing = now
 
+    local char = LocalPlayer.Character
+    if not char then return false end
     local tool = Collector.EnsureEquipped()
 
-    if not App.UIInteracting and not App.IsCursorOverGui() then
+    -- 1. Чистая активация инструмента (не трогает курсор и не мешает инвентарю!)
+    if tool then
+        pcall(function() tool:Activate() end)
+    end
+
+    -- 2. Прямой ClickEvent инструмента (активирует Petal Shuriken, Tide Popper волны и т.д.)
+    local clickEv = getCharacterClickEvent(char, tool)
+    if clickEv then
+        pcall(function() clickEv:FireServer() end)
+    end
+
+    -- 3. Прямой серверный ToolCollect (собирает пыльцу всегда — даже в инвентаре и при Alt-Tab!)
+    local tc = Resolver.Get("ToolCollect")
+    if tc and tc:IsA("RemoteEvent") then
+        pcall(function() tc:FireServer() end)
+    else
+        Remotes.Fire("ToolCollect", baseIv * 0.85, "ToolCollect")
+    end
+
+    -- 4. Виртуальный клик мыши — ТОЛЬКО если вручную включен резервный режим и курсор не над GUI
+    if App.Config.VirtualMouseDig and not App.UIInteracting and not App.IsCursorOverGui()
+        and not UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then
         local pt = findSafeClickPos()
         if VirtualInputManager then
             pcall(function()
@@ -770,13 +819,6 @@ function Collector.Swing()
         releaseSafeMouse()
     end
 
-    local clickEv = tool and (tool:FindFirstChild("ClickEvent", true) or tool:FindFirstChildWhichIsA("RemoteEvent", true))
-    if tool then pcall(function() tool:Activate() end) end
-    if not clickEv and LocalPlayer.Character then
-        clickEv = LocalPlayer.Character:FindFirstChild("ClickEvent", true)
-    end
-    if clickEv and clickEv:IsA("RemoteEvent") then pcall(function() clickEv:FireServer() end) end
-    Remotes.Fire("ToolCollect", baseIv * 0.85, "ToolCollect")
     return true
 end
 
@@ -805,9 +847,77 @@ local Farm = {
         PlantersHarvested = 0,
         BugRuns = 0,
         TokensLooted = 0,
+        PollenPerSec = 0,
+        Items = {},
         History = {},
     },
 }
+
+-- Живой трекер выбитых предметов за сессию (как в Atlas BSS: Eggs, Treats, Waxes, Rares, Others!)
+local ITEM_CATEGORY = {
+    ["Royal Jelly"] = "Eggs", ["Star Jelly"] = "Eggs", ["Silver Egg"] = "Eggs", ["Gold Egg"] = "Eggs",
+    ["Diamond Egg"] = "Eggs", ["Mythic Egg"] = "Eggs", ["Gifted Silver Egg"] = "Eggs", ["Gifted Gold Egg"] = "Eggs",
+    ["Bitterberry"] = "Treats", ["Blueberry"] = "Treats", ["Moon Charm"] = "Treats", ["Neonberry"] = "Treats",
+    ["Pineapple"] = "Treats", ["Strawberry"] = "Treats", ["Sunflower Seed"] = "Treats", ["Treat"] = "Treats",
+    ["Gingerbread Bear"] = "Treats", ["Star Treat"] = "Treats", ["Atomic Treat"] = "Treats",
+    ["Soft Wax"] = "Waxes", ["Hard Wax"] = "Waxes", ["Caustic Wax"] = "Waxes", ["Swirled Wax"] = "Waxes", ["Turpentine"] = "Waxes",
+    ["Blue Extract"] = "Rares", ["Red Extract"] = "Rares", ["Glitter"] = "Rares", ["Glue"] = "Rares",
+    ["Oil"] = "Rares", ["Enzymes"] = "Rares", ["Tropical Drink"] = "Rares", ["Purple Potion"] = "Rares",
+    ["Super Smoothie"] = "Rares", ["Loaded Dice"] = "Rares", ["Smooth Dice"] = "Rares", ["Field Dice"] = "Rares",
+    ["Gumdrops"] = "Others", ["Honeysuckle"] = "Others", ["Micro-Converter"] = "Others", ["Ticket"] = "Others",
+    ["Stinger"] = "Others", ["Magic Bean"] = "Others", ["Cloud Vial"] = "Others", ["Whirligig"] = "Others",
+    ["Coconut"] = "Others", ["Jelly Beans"] = "Others", ["Ant Pass"] = "Others", ["Robo Pass"] = "Others",
+}
+
+local function recordGainedText(txt)
+    if type(txt) ~= "string" or txt == "" then return end
+    -- Ищем формат "+12 Blueberry", "+1 Blue Extract", "You got +2 Ticket"
+    local numStr, rawName = string.match(txt, "%+(%d[%d,]*)%s+([A-Za-z][A-Za-z%-%s]+)")
+    if not numStr or not rawName then return end
+    local qty = tonumber((numStr:gsub(",", "")))
+    if not qty or qty <= 0 or qty > 50000 then return end
+    local cleanName = rawName:gsub("%s+$", ""):gsub("[!%.]+$", "")
+    -- Нормализуем множественное число (Blueberries -> Blueberry, Tickets -> Ticket и т.д.)
+    if cleanName == "Blueberries" then cleanName = "Blueberry"
+    elseif cleanName == "Strawberries" then cleanName = "Strawberry"
+    elseif cleanName == "Bitterberries" then cleanName = "Bitterberry"
+    elseif cleanName == "Neonberries" then cleanName = "Neonberry"
+    elseif cleanName == "Pineapples" then cleanName = "Pineapple"
+    elseif cleanName == "Sunflower Seeds" then cleanName = "Sunflower Seed"
+    elseif cleanName == "Treats" then cleanName = "Treat"
+    elseif cleanName == "Tickets" then cleanName = "Ticket"
+    elseif cleanName == "Moon Charms" then cleanName = "Moon Charm"
+    elseif cleanName == "Royal Jellies" then cleanName = "Royal Jelly"
+    elseif cleanName == "Star Jellies" then cleanName = "Star Jelly"
+    elseif cleanName == "Blue Extracts" then cleanName = "Blue Extract"
+    elseif cleanName == "Red Extracts" then cleanName = "Red Extract"
+    elseif cleanName == "Soft Waxes" then cleanName = "Soft Wax"
+    elseif cleanName == "Hard Waxes" then cleanName = "Hard Wax"
+    elseif cleanName == "Swirled Waxes" then cleanName = "Swirled Wax"
+    elseif cleanName == "Caustic Waxes" then cleanName = "Caustic Wax"
+    elseif cleanName == "Honeysuckles" then cleanName = "Honeysuckle"
+    elseif cleanName == "Micro-Converters" then cleanName = "Micro-Converter"
+    elseif cleanName == "Stingers" then cleanName = "Stinger"
+    elseif cleanName == "Coconuts" then cleanName = "Coconut"
+    elseif cleanName == "Whirligigs" then cleanName = "Whirligig"
+    elseif cleanName == "Cloud Vials" then cleanName = "Cloud Vial"
+    elseif cleanName == "Magic Beans" then cleanName = "Magic Bean"
+    elseif cleanName == "Tropical Drinks" then cleanName = "Tropical Drink"
+    elseif cleanName == "Oils" then cleanName = "Oil" end
+
+    if ITEM_CATEGORY[cleanName] then
+        Farm.Stats.Items[cleanName] = (Farm.Stats.Items[cleanName] or 0) + qty
+    end
+end
+
+App.Janitor:Add(PlayerGui.DescendantAdded:Connect(function(inst)
+    if not App.Alive() then return end
+    if inst:IsA("TextLabel") then
+        task.defer(function()
+            if inst and inst.Parent then pcall(recordGainedText, inst.Text) end
+        end)
+    end
+end))
 
 App.Janitor:Add(LocalPlayer.CharacterAdded:Connect(function()
     Mover.Release(); lastHealth = nil
@@ -1804,22 +1914,22 @@ local function getAvatarThumb(req)
     return cachedAvatarUrl
 end
 
--- Генерация живого тёмного графика (как в Natro StatMonitor) для embed.image.url
-local function buildStatChartUrl(perHrNow, polPctNow)
-    local labels, honeyPts, polPts = {}, {}, {}
+-- Генерация живого тёмного графика 1-в-1 в стиле Natro StatMonitor (HONEY/SEC + BACKPACK %)
+local function buildStatChartUrl(perSecNow, polPctNow)
+    local labels, hpsPts, polPts = {}, {}, {}
     for _, pt in ipairs(Farm.Stats.History) do
         table.insert(labels, pt.t)
-        table.insert(honeyPts, math.floor((pt.hph / 1e6) * 100) / 100)
-        table.insert(polPts, pt.pct)
+        table.insert(hpsPts, math.floor((pt.hps or 0) / 1000))
+        table.insert(polPts, pt.pct or 0)
     end
     if #labels == 0 then
         table.insert(labels, os.date("%H:%M"))
-        table.insert(honeyPts, 0)
+        table.insert(hpsPts, 0)
         table.insert(polPts, 0)
     end
     table.insert(labels, os.date("%H:%M"))
-    table.insert(honeyPts, math.floor((perHrNow / 1e6) * 100) / 100)
-    table.insert(polPts, polPctNow)
+    table.insert(hpsPts, math.floor((perSecNow or 0) / 1000))
+    table.insert(polPts, polPctNow or 0)
 
     local chartCfg = {
         type = "line",
@@ -1827,44 +1937,154 @@ local function buildStatChartUrl(perHrNow, polPctNow)
             labels = labels,
             datasets = {
                 {
-                    label = "Honey/hr (M)",
-                    data = honeyPts,
-                    borderColor = "#55d2ff",
-                    backgroundColor = "rgba(85,210,255,0.18)",
+                    label = "HONEY/SEC (K)",
+                    data = hpsPts,
+                    borderColor = "#6ee787",
+                    backgroundColor = "rgba(110,231,135,0.16)",
                     fill = true,
                     borderWidth = 2,
-                    pointRadius = 2,
-                    lineTension = 0.32,
+                    pointRadius = 1.5,
+                    lineTension = 0.25,
                     yAxisID = "y",
                 },
                 {
-                    label = "Backpack %",
+                    label = "BACKPACK %",
                     data = polPts,
-                    borderColor = "#b585ff",
-                    backgroundColor = "rgba(181,133,255,0.08)",
+                    borderColor = "#55d2ff",
+                    backgroundColor = "rgba(85,210,255,0.08)",
                     fill = false,
                     borderWidth = 1.8,
                     pointRadius = 0,
-                    lineTension = 0.32,
+                    lineTension = 0.25,
                     yAxisID = "y1",
                 },
             },
         },
         options = {
-            title = { display = true, text = "aqumae dlc  •  StatMonitor (" .. tostring(App.Config.SelectedField) .. ")", fontColor = "#e6eefc", fontSize = 13 },
-            legend = { labels = { fontColor = "#b8c4dc", fontSize = 11 } },
+            title = { display = true, text = "HONEY/SEC & BACKPACK  •  " .. tostring(App.Config.SelectedField), fontColor = "#e6eefc", fontSize = 13 },
+            legend = { labels = { fontColor = "#c0cbe0", fontSize = 11 } },
             scales = {
-                xAxes = {{ ticks = { fontColor = "#8592aa", fontSize = 10 }, gridLines = { color = "rgba(255,255,255,0.06)" } }},
+                xAxes = {{ ticks = { fontColor = "#8e99ad", fontSize = 10 }, gridLines = { color = "rgba(255,255,255,0.07)" } }},
                 yAxes = {
-                    { id = "y", position = "left", ticks = { fontColor = "#55d2ff", beginAtZero = true, fontSize = 10 }, gridLines = { color = "rgba(255,255,255,0.06)" } },
-                    { id = "y1", position = "right", ticks = { fontColor = "#b585ff", min = 0, max = 100, fontSize = 10 }, gridLines = { drawOnChartArea = false } },
+                    { id = "y", position = "left", ticks = { fontColor = "#6ee787", beginAtZero = true, fontSize = 10 }, gridLines = { color = "rgba(255,255,255,0.07)" } },
+                    { id = "y1", position = "right", ticks = { fontColor = "#55d2ff", min = 0, max = 100, fontSize = 10 }, gridLines = { drawOnChartArea = false } },
                 },
             },
         },
     }
     local okJ, json = pcall(function() return HttpService:JSONEncode(chartCfg) end)
     if not okJ or type(json) ~= "string" then return nil end
-    return "https://quickchart.io/chart?w=760&h=300&bkg=%2312141c&c=" .. HttpService:UrlEncode(json)
+    return "https://quickchart.io/chart?w=820&h=320&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
+end
+
+-- Чтение живых нектаров, баффов и шаров прямо из UI/Workspace BSS (безопасно через pcall)
+local function ReadLiveBuffsInfo()
+    local nectars = {}
+    local blessing = "x0"
+    local wealth = "x0"
+    pcall(function()
+        local sg = PlayerGui:FindFirstChild("ScreenGui")
+        if not sg then return end
+        for _, d in ipairs(sg:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" and d.Text ~= "" then
+                local parName = d.Parent and string.lower(d.Parent.Name) or ""
+                local txt = d.Text:gsub("%s+", " ")
+                if string.find(parName, "blessing", 1, true) and string.find(txt, "x%d+") then
+                    blessing = string.match(txt, "x%d+") or blessing
+                elseif string.find(parName, "wealth", 1, true) and string.find(txt, "x%d+") then
+                    wealth = string.match(txt, "x%d+") or wealth
+                elseif string.find(parName, "nectar", 1, true) then
+                    local nm = d.Parent.Name:gsub("Nectar", ""):gsub("Tile", ""):gsub("Buff", ""):gsub("^%s+", ""):gsub("%s+$", "")
+                    if nm ~= "" and not nectars[nm] then nectars[nm] = txt end
+                end
+            end
+        end
+    end)
+    local nList = {}
+    for k, v in pairs(nectars) do table.insert(nList, "💧 " .. k .. ": " .. v) end
+    table.sort(nList)
+    return (#nList > 0 and table.concat(nList, "\n") or "Нет активных"), blessing, wealth
+end
+
+local function ReadLiveBalloonPollen()
+    local balText = "0"
+    pcall(function()
+        local bf = Resolver.Get("Balloons")
+        local hiveB = bf and bf:FindFirstChild("HiveBalloons")
+        if not hiveB then return end
+        for _, b in ipairs(hiveB:GetChildren()) do
+            local owner = b:FindFirstChild("Owner") or b:FindFirstChild("Player")
+            local isMine = (owner and (owner.Value == LocalPlayer or tostring(owner.Value) == LocalPlayer.Name))
+                or string.find(b.Name, LocalPlayer.Name, 1, true)
+            if isMine then
+                for _, d in ipairs(b:GetDescendants()) do
+                    if d:IsA("TextLabel") and type(d.Text) == "string" and d.Text ~= "" then
+                        balText = d.Text:gsub("%s+", " ")
+                        return
+                    end
+                end
+            end
+        end
+    end)
+    return balText
+end
+
+local function buildItemsAtlasBlock()
+    local groups = { Eggs = {}, Treats = {}, Waxes = {}, Rares = {}, Others = {} }
+    local order = { "Eggs", "Treats", "Waxes", "Rares", "Others" }
+    local any = false
+    for name, qty in pairs(Farm.Stats.Items) do
+        local cat = ITEM_CATEGORY[name]
+        if cat and qty and qty > 0 then
+            table.insert(groups[cat], { name = name, qty = qty })
+            any = true
+        end
+    end
+    if not any then
+        return "```\nCollecting session items...\n(Tickets, Blueberries, Extracts, Wax, Jelly)\n```"
+    end
+    local lines = { "```" }
+    for _, cat in ipairs(order) do
+        if #groups[cat] > 0 then
+            table.sort(groups[cat], function(a, b) return a.name < b.name end)
+            table.insert(lines, cat .. ":")
+            for _, it in ipairs(groups[cat]) do
+                table.insert(lines, it.name .. ": " .. fmtComma(it.qty))
+            end
+            table.insert(lines, "")
+        end
+    end
+    if lines[#lines] == "" then table.remove(lines) end
+    table.insert(lines, "```")
+    local out = table.concat(lines, "\n")
+    if #out > 1010 then out = string.sub(out, 1, 1004) .. "\n```" end
+    return out
+end
+
+local function buildActivityPieUrl(gPct, cPct, oPct)
+    local pieCfg = {
+        type = "doughnut",
+        data = {
+            labels = {
+                string.format("Gather (%d%%)", gPct),
+                string.format("Convert (%d%%)", cPct),
+                string.format("Other (%d%%)", oPct),
+            },
+            datasets = {{
+                data = { math.max(0, gPct), math.max(0, cPct), math.max(0, oPct) },
+                backgroundColor = { "#6ee787", "#f5b841", "#6c7a96" },
+                borderColor = "#16181d",
+                borderWidth = 2,
+            }},
+        },
+        options = {
+            title = { display = true, text = "SESSION ACTIVITY (Gather / Convert / Other)", fontColor = "#e6eefc", fontSize = 13 },
+            legend = { position = "right", labels = { fontColor = "#c8d4ec", fontSize = 11 } },
+        },
+    }
+    local okJ, json = pcall(function() return HttpService:JSONEncode(pieCfg) end)
+    if not okJ or type(json) ~= "string" then return nil end
+    return "https://quickchart.io/chart?w=560&h=230&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
 end
 
 local function SendWebhook(title)
@@ -1886,44 +2106,61 @@ local function SendWebhook(title)
     local gained = math.max(0, honey - (App.StartHoney or honey))
     local perSec = gained / elapsed
     local perHr = perSec * 3600
+    local pps = math.max(0, tonumber(Farm.Stats.PollenPerSec) or 0)
 
     local activePl = GetMyActivePlanters()
     local plLines = {}
     for _, pl in ipairs(activePl) do
         local pStr = pl.pct and string.format("%d%%", math.floor(pl.pct)) or "Active"
-        table.insert(plLines, "✿ " .. tostring(pl.name):gsub(" Planter", "") .. " — **" .. pStr .. "**")
+        local pFld = pl.pos and GetFieldContaining(pl.pos, 16)
+        local fShort = pFld and (" • " .. pFld.name:gsub(" Field", ""):gsub(" Forest", ""):gsub(" Patch", "")) or ""
+        table.insert(plLines, "🪴 " .. tostring(pl.name):gsub(" Planter", "") .. " **" .. pStr .. "**" .. fShort)
     end
     local plText = (#plLines > 0) and table.concat(plLines, "\n") or "Нет активных"
+
+    local nectarText, blessingStr, wealthStr = ReadLiveBuffsInfo()
+    local balPollen = ReadLiveBalloonPollen()
 
     local totT = math.max(1, Farm.Stats.GatherSec + Farm.Stats.ConvertSec + Farm.Stats.OtherSec)
     local gPct = math.floor((Farm.Stats.GatherSec / totT) * 100)
     local cPct = math.floor((Farm.Stats.ConvertSec / totT) * 100)
     local oPct = math.max(0, 100 - gPct - cPct)
 
-    local codeBlock = table.concat({
+    local itemsBlock = buildItemsAtlasBlock()
+
+    local mobLines = {}
+    local allMobs = Timers.GetAllMobs()
+    for i = 1, #allMobs, 2 do
+        local m1 = allMobs[i]
+        local m2 = allMobs[i + 1]
+        local s1 = string.format("%-13s: %-7s", m1.label, m1.text)
+        local s2 = m2 and string.format("%-13s: %s", m2.label, m2.text) or ""
+        table.insert(mobLines, "  " .. s1 .. (s2 ~= "" and ("  |  " .. s2) or ""))
+    end
+
+    local statMonitorBlock = table.concat({
         "```",
-        "Honey & Pollen:",
-        "  Current Honey : " .. fmtComma(honey) .. " (" .. fmtShort(honey) .. ")",
-        "  Honey / Sec   : +" .. fmtComma(perSec) .. "/sec",
-        "  Backpack      : " .. fmtComma(pol) .. " / " .. fmtComma(cap) .. " (" .. tostring(pct) .. "%)",
+        "SESSION & COUNTERS:",
+        string.format("  Gather : %s (%d%%) | Convert: %s (%d%%) | Other: %s (%d%%)",
+            fmtClock(Farm.Stats.GatherSec), gPct, fmtClock(Farm.Stats.ConvertSec), cPct, fmtClock(Farm.Stats.OtherSec), oPct),
+        string.format("  Tokens : %s  |  Coconuts: %d  |  Planters: %d  |  Bug Runs: %d",
+            fmtComma(Farm.Stats.TokensLooted), Farm.Stats.CoconutsCaught, Farm.Stats.PlantersHarvested, Farm.Stats.BugRuns),
+        "  Buffs  : Blessing " .. blessingStr .. "  |  Wealth Clock " .. wealthStr .. "  |  State: " .. tostring(Farm.State),
         "",
-        "Session Activity:",
-        string.format("  Gather        : %s (%d%%)", fmtClock(Farm.Stats.GatherSec), gPct),
-        string.format("  Convert       : %s (%d%%)", fmtClock(Farm.Stats.ConvertSec), cPct),
-        string.format("  Other         : %s (%d%%)", fmtClock(Farm.Stats.OtherSec), oPct),
-        "",
-        "Counters:",
-        "  Tokens Looted : " .. tostring(Farm.Stats.TokensLooted),
-        "  Coconuts      : " .. tostring(Farm.Stats.CoconutsCaught),
-        "  Planters Done : " .. tostring(Farm.Stats.PlantersHarvested),
-        "  Bug Runs      : " .. tostring(Farm.Stats.BugRuns) .. " (Ready Mobs: " .. tostring(#Timers.GetReadyBugFields()) .. ")",
+        "MOB & BOSS RESPAWN TIMERS:",
+        table.concat(mobLines, "\n"),
         "```",
     }, "\n")
+    if #statMonitorBlock > 1010 then
+        statMonitorBlock = string.sub(statMonitorBlock, 1, 1004) .. "\n```"
+    end
 
     local avatarUrl = getAvatarThumb(req)
-    local chartUrl = buildStatChartUrl(perHr, pct)
+    local chartUrl = buildStatChartUrl(perSec, pct)
+    local pieUrl = buildActivityPieUrl(gPct, cPct, oPct)
 
-    local embedMain = {
+    -- EMBED 1: 1-в-1 Atlas BSS "Honey Update - aqumae dlc" (2x3 + Items: + Honey/Pollen строка!)
+    local embedAtlas = {
         author = {
             name = title or ("Honey Update - aqumae dlc (" .. LocalPlayer.Name .. ")"),
             icon_url = (avatarUrl ~= "" and avatarUrl) or nil,
@@ -1934,24 +2171,40 @@ local function SendWebhook(title)
             { name = "Honey Per Hour:", value = "**" .. fmtShort(perHr) .. "**", inline = true },
             { name = "Session Honey:", value = "**" .. fmtShort(gained) .. "**", inline = true },
             { name = "Uptime:", value = "**" .. fmtClock(elapsed) .. "**", inline = true },
-            { name = "Field & Mode:", value = "🌲 " .. tostring(App.Config.SelectedField) .. "\n☁️ " .. (App.Config.FarmUnderClouds and "Clouds" or "Normal") .. (App.Config.FarmUnderBalloon and " + Balloons" or ""), inline = true },
-            { name = "Planters (" .. tostring(#activePl) .. "/3):", value = plText, inline = true },
-            { name = "Status & Bag:", value = "State: **" .. tostring(Farm.State) .. "**\nPollen: **" .. fmtShort(pol) .. " (" .. tostring(pct) .. "%)**", inline = true },
-            { name = "Session Monitor:", value = codeBlock, inline = false },
+            { name = "Nectars:", value = nectarText, inline = true },
+            { name = "Planters:", value = plText, inline = true },
+            { name = "Balloon:", value = "Pollen: **" .. balPollen .. "**\nBlessing: **" .. blessingStr .. "**", inline = true },
+            { name = "Items:", value = itemsBlock, inline = false },
         },
         footer = {
-            text = "aqumae dlc v7.0 • Honey Update • " .. LocalPlayer.Name,
+            text = string.format("Honey: %s (+%s/sec)   |   Pollen: %s/%s (+%s/sec)",
+                fmtComma(honey), fmtComma(perSec), fmtComma(pol), fmtComma(cap), fmtComma(pps)),
         },
         timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     }
 
-    local embeds = { embedMain }
+    local embeds = { embedAtlas }
+
+    -- EMBED 2: 1-в-1 Natro StatMonitor Dark Graph (HONEY/SEC + BACKPACK %)
     if chartUrl then
         table.insert(embeds, {
-            title = "📊 StatMonitor — Honey/hr & Backpack %",
-            color = 3718399,
+            title = "📊 StatMonitor — HONEY/SEC & BACKPACK %",
+            color = 1448476,
             image = { url = chartUrl },
-            footer = { text = string.format("Gather %d%% • Convert %d%% • Other %d%%", gPct, cPct, oPct) },
+            footer = { text = string.format("Field: %s • Current Honey: %s • Bag: %d%%", tostring(App.Config.SelectedField), fmtShort(honey), pct) },
+        })
+    end
+
+    -- EMBED 3: 1-в-1 Natro StatMonitor Activity Doughnut + Full Stats & Mob Timers
+    if pieUrl then
+        table.insert(embeds, {
+            title = "🍩 StatMonitor — ACTIVITY, PLANTERS & MOB TIMERS",
+            color = 2106154,
+            fields = {
+                { name = "Session & Timers:", value = statMonitorBlock, inline = false },
+            },
+            image = { url = pieUrl },
+            footer = { text = string.format("aqumae dlc v7.0 • %s • Uptime %s", LocalPlayer.Name, fmtClock(elapsed)) },
         })
     end
 
@@ -1981,9 +2234,10 @@ local function SendWebhook(title)
     return true, "Webhook отправлен!"
 end
 
--- Трекер времени Gather / Convert / Other + запись точек для графика каждые 30 сек
+-- Трекер времени Gather / Convert / Other + Pollen/sec + запись точек для графика каждые 15 сек
 App.Janitor:Spawn(function()
     local lastSample = os.clock()
+    local prevPol = select(1, Farm.GetStats())
     while App.Alive() do
         if Farm.State == "Collect" then
             Farm.Stats.GatherSec = Farm.Stats.GatherSec + 1
@@ -1992,17 +2246,24 @@ App.Janitor:Spawn(function()
         else
             Farm.Stats.OtherSec = Farm.Stats.OtherSec + 1
         end
-        if (os.clock() - lastSample) >= 30 then
+        local curPol, cap, honey = Farm.GetStats()
+        if curPol >= prevPol then
+            Farm.Stats.PollenPerSec = curPol - prevPol
+        end
+        prevPol = curPol
+
+        if (os.clock() - lastSample) >= 15 then
             lastSample = os.clock()
-            local pol, cap, honey = Farm.GetStats()
             local elapsed = math.max(1, os.clock() - App.StartTime)
             local gained = math.max(0, honey - (App.StartHoney or honey))
+            local hps = gained / elapsed
             table.insert(Farm.Stats.History, {
                 t = os.date("%H:%M"),
-                hph = (gained / elapsed) * 3600,
-                pct = math.floor(math.clamp(pol / cap, 0, 1) * 100),
+                hps = hps,
+                hph = hps * 3600,
+                pct = math.floor(math.clamp(curPol / cap, 0, 1) * 100),
             })
-            if #Farm.Stats.History > 18 then
+            if #Farm.Stats.History > 32 then
                 table.remove(Farm.Stats.History, 1)
             end
         end
@@ -3500,8 +3761,9 @@ do
 
     AddToggle(p, "Фарм под тучами (Clouds)", "Держится под тучами ради +25% пыльцы и регена цветов", "FarmUnderClouds")
     AddToggle(p, "Фарм под шаром (Balloon)", "Держится под твоим шаром Buoyant Bee", "FarmUnderBalloon")
-    _, syncAutoDig = AddToggle(p, "Авто-копание (100/100)", "Максимальная скорость ударов (безопасно для магазинов)", "AutoDig")
+    _, syncAutoDig = AddToggle(p, "Авто-копание (Без захвата мыши)", "Копает напрямую через ToolCollect + ClickEvent — инвентарь и магазины 100% свободны!", "AutoDig")
     AddSlider(p, "Интервал ударов (сек)", "DigInterval", 0.05, 0.35, 0.01, function(v) return string.format("%.2fs", v) end)
+    AddToggle(p, "Виртуальный клик мыши (резерв)", "ВЫКЛ по умолчанию — включай только если нужен физ. клик по экрану", "VirtualMouseDig")
 
     AddSection(p, "Спринклеры и Шар (Balloon Blessing)")
     AddToggle(p, "Авто-спринклеры", "Ставит спринклеры в центре поля", "AutoSprinkler")
@@ -3943,16 +4205,117 @@ local GifFiles = {}
 local GifIndex = 0
 local GifInfoLbl = nil
 
+local LIVE_BG_PRESETS = {
+    "OceanBiolum", "AuroraWave", "CyberNeonRain", "SakuraBreeze", "SpiralGalaxy", "WinterSnow", "MinimalGlass",
+}
+
+local LiveFxLayer = mk("Frame", {
+    Name = "LiveFxLayer",
+    Size = UDim2.fromScale(1, 1),
+    BackgroundTransparency = 1,
+    ClipsDescendants = true,
+    ZIndex = 2,
+}, BgLayer)
+
+local LiveParticles = {}
+for i = 1, 24 do
+    local p = mk("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(math.random(), math.random()),
+        Size = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = getTheme().Accent,
+        BackgroundTransparency = 0.72,
+        BorderSizePixel = 0,
+        ZIndex = 2,
+    }, LiveFxLayer)
+    local cor = mk("UICorner", { CornerRadius = UDim.new(1, 0) }, p)
+    table.insert(LiveParticles, {
+        frame = p, corner = cor,
+        x = math.random(), y = math.random(),
+        vx = (math.random() - 0.5) * 0.08,
+        vy = 0.04 + math.random() * 0.08,
+        sz = 4 + math.random() * 14,
+        phase = math.random() * 6.28,
+        alt = (i % 2 == 0),
+    })
+end
+
+local function ApplyLiveBgPreset(presetName)
+    if presetName then App.Config.LiveBgPreset = presetName end
+    local mode = App.Config.LiveBgPreset or "OceanBiolum"
+    local T = getTheme()
+    LiveFxLayer.Visible = (mode ~= "MinimalGlass") and (not CustomBgImage.Visible)
+    for _, pt in ipairs(LiveParticles) do
+        if mode == "OceanBiolum" then
+            pt.frame.BackgroundColor3 = pt.alt and Color3.fromRGB(48, 224, 255) or Color3.fromRGB(132, 118, 255)
+            pt.frame.Size = UDim2.fromOffset(pt.sz * 1.4, pt.sz * 1.4)
+            pt.corner.CornerRadius = UDim.new(1, 0)
+            pt.frame.BackgroundTransparency = 0.72
+            pt.frame.Rotation = 0
+        elseif mode == "AuroraWave" then
+            pt.frame.BackgroundColor3 = pt.alt and Color3.fromRGB(48, 242, 198) or Color3.fromRGB(98, 126, 255)
+            pt.frame.Size = UDim2.fromOffset(pt.sz * 6.5, pt.sz * 0.9)
+            pt.corner.CornerRadius = UDim.new(1, 0)
+            pt.frame.BackgroundTransparency = 0.84
+            pt.frame.Rotation = -14
+        elseif mode == "CyberNeonRain" then
+            pt.frame.BackgroundColor3 = pt.alt and Color3.fromRGB(40, 232, 255) or Color3.fromRGB(235, 72, 255)
+            pt.frame.Size = UDim2.fromOffset(2, 18 + pt.sz * 2.2)
+            pt.corner.CornerRadius = UDim.new(0, 2)
+            pt.frame.BackgroundTransparency = 0.55
+            pt.frame.Rotation = 0
+        elseif mode == "SakuraBreeze" then
+            pt.frame.BackgroundColor3 = pt.alt and Color3.fromRGB(255, 168, 208) or Color3.fromRGB(255, 208, 228)
+            pt.frame.Size = UDim2.fromOffset(pt.sz * 0.85, pt.sz * 0.50)
+            pt.corner.CornerRadius = UDim.new(1, 0)
+            pt.frame.BackgroundTransparency = 0.45
+            pt.frame.Rotation = 25
+        elseif mode == "SpiralGalaxy" then
+            pt.frame.BackgroundColor3 = pt.alt and Color3.fromRGB(190, 228, 255) or Color3.fromRGB(142, 122, 255)
+            local s = math.max(2, pt.sz * 0.32)
+            pt.frame.Size = UDim2.fromOffset(s, s)
+            pt.corner.CornerRadius = UDim.new(1, 0)
+            pt.frame.BackgroundTransparency = 0.35
+            pt.frame.Rotation = 0
+        elseif mode == "WinterSnow" then
+            pt.frame.BackgroundColor3 = Color3.fromRGB(236, 248, 255)
+            local s = math.max(3, pt.sz * 0.42)
+            pt.frame.Size = UDim2.fromOffset(s, s)
+            pt.corner.CornerRadius = UDim.new(1, 0)
+            pt.frame.BackgroundTransparency = 0.42
+            pt.frame.Rotation = 0
+        else
+            pt.frame.BackgroundColor3 = T.Accent
+        end
+    end
+end
+
 local function ApplyCustomBg()
     local src = tostring(App.Config.CustomBgSource or ""):gsub("^%s+", ""):gsub("%s+$", "")
     if src == "" then
         CustomBgImage.Visible = false
         BgDimmer.Visible = false
         CustomBgImage.Image = ""
+        ApplyLiveBgPreset()
         return
     end
     local img = src
-    if not string.find(src, "://", 1, true) then
+    if string.find(src, "^https?://") then
+        -- Авто-скачивание картинки/спрайтшита по прямой ссылке (Discord CDN / Imgur и т.д.)
+        local req = (type(request) == "function" and request)
+            or (type(http_request) == "function" and http_request)
+            or (type(http) == "table" and type(http.request) == "function" and http.request)
+            or (type(syn) == "table" and type(syn.request) == "function" and syn.request)
+        if req and type(writefile) == "function" and type(getcustomasset) == "function" then
+            local okR, res = pcall(function() return req({ Url = src, Method = "GET" }) end)
+            if okR and type(res) == "table" and type(res.Body) == "string" and #res.Body > 128 then
+                local localName = "aqumae_custom_bg.png"
+                pcall(writefile, localName, res.Body)
+                local okA, asset = pcall(getcustomasset, localName)
+                if okA and type(asset) == "string" and asset ~= "" then img = asset end
+            end
+        end
+    elseif not string.find(src, "://", 1, true) then
         if tonumber(src) then
             img = "rbxassetid://" .. src
         elseif type(getcustomasset) == "function" then
@@ -3960,7 +4323,6 @@ local function ApplyCustomBg()
             if ok and type(asset) == "string" and asset ~= "" then img = asset end
         end
     end
-    -- Auto-parse _CxR suffix (e.g. _4x4.png)
     local cStr, rStr = string.match(src, "_(%d+)x(%d+)%.[%w]+$")
     if cStr and rStr then
         App.Config.SpriteCols = math.clamp(tonumber(cStr) or 1, 1, 16)
@@ -3969,6 +4331,7 @@ local function ApplyCustomBg()
     CustomBgImage.Image = img
     CustomBgImage.Visible = true
     BgDimmer.Visible = true
+    LiveFxLayer.Visible = false
 end
 
 local function ScanGifFolders()
@@ -4036,17 +4399,41 @@ end
 do
     local p = Pages.VISUAL
     local T = getTheme()
-    AddSection(p, "Liquid Glass Theme", "7 live-switching signature palettes")
-    AddDropdown(p, "Active Theme", THEME_ORDER,
+    AddSection(p, "Тема Liquid Glass", "7 фирменных палитр с мгновенным переключением")
+    AddDropdown(p, "Активная тема", THEME_ORDER,
         function() return App.Config.BgTheme end,
-        function(v) ApplyTheme(v); App.Notify("Theme: " .. v) end
+        function(v) ApplyTheme(v); ApplyLiveBgPreset(); App.Notify("Тема: " .. v) end
     )
-    AddSlider(p, "Glass Transparency", "BgOpacity", 0.02, 0.42, 0.02, function(v)
+    AddSlider(p, "Прозрачность стекла", "BgOpacity", 0.02, 0.42, 0.02, function(v)
         MainWindow.BackgroundTransparency = v
         return string.format("%d%%", math.floor(v * 100))
     end)
 
-    AddSection(p, "Animated GIF Spritesheet Background", "Put *_4x4.png files from d:\\ANTIGRAVITY\\aqumae_gifs into executor workspace/aqumae_gifs")
+    AddSection(p, "Встроенные живые 60 FPS фоны (РАБОТАЮТ СРАЗУ БЕЗ ПАПОК!)", "Океан, Аврора, Киберпанк, Сакура, Галактика, Снег")
+    AddDropdown(p, "Живой фон", LIVE_BG_PRESETS,
+        function() return App.Config.LiveBgPreset end,
+        function(v)
+            App.Config.CustomBgSource = ""
+            ApplyCustomBg()
+            ApplyLiveBgPreset(v)
+            App.SaveConfig()
+            App.Notify("Живой фон: " .. v)
+        end
+    )
+    AddButton(p, "▶ СЛЕДУЮЩИЙ ЖИВОЙ ФОН (60 FPS)", true, function()
+        local cur = App.Config.LiveBgPreset or "OceanBiolum"
+        local ci = 1
+        for i, n in ipairs(LIVE_BG_PRESETS) do if n == cur then ci = i; break end end
+        local nxt = LIVE_BG_PRESETS[(ci % #LIVE_BG_PRESETS) + 1]
+        App.Config.CustomBgSource = ""
+        ApplyCustomBg()
+        ApplyLiveBgPreset(nxt)
+        App.SaveConfig()
+        RefreshAllControls()
+        App.Notify("Живой фон: " .. nxt)
+    end)
+
+    AddSection(p, "Свой фон по ссылке (URL) или Asset ID", "Можно вставить прямую https:// ссылку на PNG/JPG или rbxassetid://")
     local infoCard = mk("Frame", {
         Size = UDim2.new(1, 0, 0, 38),
         BackgroundColor3 = T.Card,
@@ -4147,6 +4534,43 @@ App.Janitor:Spawn(function()
             Blob2.Position = UDim2.fromScale(0.78 + math.cos(t * 0.40) * 0.08, 0.76 + math.sin(t * 0.32) * 0.08)
             TopLogoParts.diamond.Rotation = 45 + math.sin(t * 1.4) * 6
 
+            -- Анимация встроенных 60 FPS живых фонов (без внешних папок!)
+            if LiveFxLayer.Visible then
+                local mode = App.Config.LiveBgPreset or "OceanBiolum"
+                for _, pt in ipairs(LiveParticles) do
+                    if mode == "OceanBiolum" then
+                        pt.y = pt.y - pt.vy * dt * 0.65
+                        pt.x = pt.x + math.sin(t * 1.2 + pt.phase) * 0.018 * dt
+                        if pt.y < -0.06 then pt.y = 1.06; pt.x = math.random() end
+                        pt.frame.BackgroundTransparency = 0.66 + math.sin(t * 2.2 + pt.phase) * 0.14
+                    elseif mode == "AuroraWave" then
+                        pt.x = pt.x + (0.04 + pt.vy * 0.4) * dt
+                        if pt.x > 1.25 then pt.x = -0.25 end
+                        pt.y = 0.25 + math.sin(t * 0.8 + pt.phase) * 0.28 + (pt.alt and 0.18 or 0)
+                    elseif mode == "CyberNeonRain" then
+                        pt.y = pt.y + (0.35 + pt.vy * 2.5) * dt
+                        if pt.y > 1.08 then pt.y = -0.08; pt.x = math.random() end
+                    elseif mode == "SakuraBreeze" then
+                        pt.y = pt.y + (0.08 + pt.vy * 0.7) * dt
+                        pt.x = pt.x + (0.05 + math.sin(t * 1.6 + pt.phase) * 0.03) * dt
+                        if pt.y > 1.06 then pt.y = -0.06; pt.x = math.random() * 0.9 end
+                        if pt.x > 1.06 then pt.x = -0.06 end
+                        pt.frame.Rotation = 20 + math.sin(t * 2.0 + pt.phase) * 35
+                    elseif mode == "SpiralGalaxy" then
+                        local ang = t * (0.25 + pt.vy * 0.8) + pt.phase
+                        local rad = 0.08 + (pt.sz / 18) * 0.38
+                        pt.x = 0.5 + math.cos(ang) * rad
+                        pt.y = 0.5 + math.sin(ang) * rad * 0.82
+                        pt.frame.BackgroundTransparency = 0.28 + math.sin(t * 3.0 + pt.phase) * 0.25
+                    elseif mode == "WinterSnow" then
+                        pt.y = pt.y + (0.09 + pt.vy * 0.9) * dt
+                        pt.x = pt.x + math.sin(t * 1.3 + pt.phase) * 0.02 * dt
+                        if pt.y > 1.05 then pt.y = -0.05; pt.x = math.random() end
+                    end
+                    pt.frame.Position = UDim2.fromScale(pt.x, pt.y)
+                end
+            end
+
             if CustomBgImage.Visible then
                 local cols = math.max(1, math.floor(tonumber(App.Config.SpriteCols) or 1))
                 local rows = math.max(1, math.floor(tonumber(App.Config.SpriteRows) or 1))
@@ -4229,6 +4653,7 @@ end)
 -- // -------------------------------------------------------------------------
 ScanGifFolders()
 ApplyCustomBg()
+ApplyLiveBgPreset()
 
 App.Janitor:Spawn(function()
     local T = getTheme()
