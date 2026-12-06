@@ -86,7 +86,7 @@ end
 
 env.AqumaeDLC_Cleanup = function() App.Janitor:Cleanup() end
 
-local CONFIG_FILE = "aqumae_dlc_v6_config.json"
+local CONFIG_FILE = "aqumae_dlc_v7_config.json"
 
 local PLANTER_TYPES = {
     "Paper", "Ticket", "Festive", "Plastic", "Candy",
@@ -180,8 +180,17 @@ App.DefaultConfig = {
     CollectSparkles = true,
     CollectFireflies = true,
     CollectFuzzBombs = true,
-    AutoBugRun = true,        -- Круг по мобам (Spider/Werewolf/Mantis/Scorpion) ради тикетов и черники!
+    AutoBugRun = true,        -- Круг по мобам (гибкий выбор кого убивать ниже!)
     BugRunIntervalMin = 20,
+    KillWerewolf = true,      -- Убивать Werewolf (Cactus Field)
+    KillSpider = true,        -- Убивать Spider (Spider Field)
+    KillMantis = true,        -- Убивать Mantis (Pine Tree / Pineapple)
+    KillScorpion = true,      -- Убивать Scorpion (Rose Field)
+    KillRhino = true,         -- Убивать Rhino Beetle (Blue Flower / Bamboo)
+    KillLadybug = false,      -- Убивать Ladybug (Strawberry / Clover)
+    KillMondo = false,        -- Убивать Mondo Chick (Mountain Top Field)
+    MobKillWaitSec = 15,      -- Макс. ожидание пока пчёлы убьют моба (сек)
+    MobLootWaitSec = 9,       -- Время полного пылесоса токенов после убийства моба (сек)
     AutoSprouts = true,       -- Спрауты = тикеты + черника + материалы
     AutoPuffshrooms = true,   -- Пафшрумы = Swirled Wax на Tide Popper + тикеты!
     AutoVicious = false,
@@ -189,8 +198,8 @@ App.DefaultConfig = {
     LootAfterSprout = true,     -- Собирать ВЕСЬ лут после взрыва спраута!
     LootAfterVicious = true,    -- Собирать Стингеры и лут после убийства Vicious!
     LootAfterBugRun = true,     -- Полный пылесос лута с каждого убитого моба в Bug Run!
-    EventLootSec = 8,           -- Сколько секунд пылесосить лут после гриба/спраута/моба
-    EventLootRadius = 48,       -- Радиус пылесоса лута после гриба/спраута/моба
+    EventLootSec = 9,           -- Сколько секунд пылесосить лут после гриба/спраута/плантера
+    EventLootRadius = 54,       -- Радиус пылесоса лута после гриба/спраута/моба
 
     -- Convert & Hive (экономия ресурсов на Tide Popper!)
     ConvertAt = 90,
@@ -234,8 +243,8 @@ App.DefaultConfig = {
     EnableJump = false,
     JumpPower = 70,
     DirectLowFly = true,      -- Низкий прямой перелёт без высокого подъёма в небо
-    FlySpeed = 140,
-    SkyHeight = 12,
+    FlySpeed = 96,            -- Безопасная быстрая скорость (без кика на грибах!)
+    SkyHeight = 14,
 
     -- Safety, AFK & Webhook
     MobDodge = true,
@@ -327,6 +336,8 @@ local PATHS = {
     Sprouts = { "Workspace.Sprouts" },
     Happenings = { "Workspace.Happenings" },
     MonsterSpawners = { "Workspace.MonsterSpawners" },
+    Monsters = { "Workspace.Monsters" },
+    Gadgets = { "Workspace.Gadgets" },
     Toys = { "Workspace.Toys" },
     CoreStats = { "LocalPlayer.CoreStats" },
 }
@@ -515,16 +526,25 @@ local function tweenSegment(hrp, hum, destPos, myToken, speed, force)
     return completed and Mover.Token == myToken
 end
 
+local lastSkyDropAt = 0
 function Mover.SkyDropTo(targetPos, force)
     if not App.Alive() or (not force and not App.Config.AutoFarm) or typeof(targetPos) ~= "Vector3" then return false end
     local char, hrp, hum = Mover.GetChar()
     if not char or not hrp or not hum or hum.Health <= 0 then return false end
 
+    -- Анти-кик пауза между частыми перелётами (защита от кика на грибах/событиях)
+    local sinceLast = os.clock() - lastSkyDropAt
+    if sinceLast < 0.35 then task.wait(0.35 - sinceLast) end
+    lastSkyDropAt = os.clock()
+
     Mover.Release()
     local myToken = Mover.Token
-    local speed = math.clamp(tonumber(App.Config.FlySpeed) or 140, 50, 220)
-    local skyH = math.clamp(tonumber(App.Config.SkyHeight) or 12, 4, 55)
-    local skyY = math.max(hrp.Position.Y, targetPos.Y) + skyH
+    local speed = math.clamp(tonumber(App.Config.FlySpeed) or 96, 45, 150)
+    local skyH = math.clamp(tonumber(App.Config.SkyHeight) or 14, 6, 55)
+    local flatDist = Vector2.new(hrp.Position.X - targetPos.X, hrp.Position.Z - targetPos.Z).Magnitude
+    -- Для дальних перелётов через зоны берём минимум +18 стадов, чтобы не врезаться в стены/горы
+    local effSkyH = (flatDist > 90) and math.max(skyH, 18) or skyH
+    local skyY = math.max(hrp.Position.Y, targetPos.Y) + effSkyH
 
     pcall(function()
         if hum.Sit then hum.Sit = false end
@@ -540,11 +560,9 @@ function Mover.SkyDropTo(targetPos, force)
 
     local ok = true
     if App.Config.DirectLowFly then
-        -- Низкий и максимально быстрый перелёт (без лишнего взлёта в стратосферу!)
-        local flatDist = Vector2.new(hrp.Position.X - targetPos.X, hrp.Position.Z - targetPos.Z).Magnitude
-        if flatDist > 22 then
+        if flatDist > 20 then
             if hrp.Position.Y < skyY - 1.5 then
-                ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, speed * 1.45, force)
+                ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, math.min(145, speed * 1.30), force)
             end
             if ok then
                 ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, skyY, targetPos.Z), myToken, speed, force)
@@ -552,16 +570,15 @@ function Mover.SkyDropTo(targetPos, force)
         end
         if ok then
             local dropY = targetPos.Y + 4
-            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.55, force)
+            ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, math.min(150, speed * 1.35), force)
         end
     else
-        -- Классический Sky-Drop по заданной высоте
-        ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, speed * 1.35, force)
+        ok = tweenSegment(hrp, hum, Vector3.new(hrp.Position.X, skyY, hrp.Position.Z), myToken, math.min(145, speed * 1.25), force)
         if ok then ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, skyY, targetPos.Z), myToken, speed, force) end
         if ok then
             local dropY = targetPos.Y + 5
             if skyY > dropY + 2 then
-                ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, speed * 1.50, force)
+                ok = tweenSegment(hrp, hum, Vector3.new(targetPos.X, dropY, targetPos.Z), myToken, math.min(150, speed * 1.35), force)
             end
         end
     end
@@ -569,7 +586,7 @@ function Mover.SkyDropTo(targetPos, force)
     -- Чистый сброс без инерции и наклона — персонаж мгновенно встаёт на ноги
     if Mover.Token == myToken then Mover.Release() end
     if ok then
-        local landDeadline = os.clock() + 0.9
+        local landDeadline = os.clock() + 1.0
         while App.Alive() and (force or App.Config.AutoFarm) and os.clock() < landDeadline do
             local _, hCheck, humCheck = Mover.GetChar()
             if not hCheck or not humCheck or humCheck.Health <= 0 then return false end
@@ -844,6 +861,7 @@ function Farm.GetHive()
 end
 
 function Farm.GetHivePad(hive)
+    hive = hive or Farm.GetHive()
     if not hive then return nil end
     local sp = hive:FindFirstChild("SpawnPos")
     if sp then
@@ -941,10 +959,12 @@ local function FindFieldBalloonPos(field)
     return bestPos
 end
 
-local function SweepLootAround(centerPos, duration, radius)
-    local dur = math.clamp(tonumber(duration) or tonumber(App.Config.EventLootSec) or 8, 2, 25)
-    local maxR = math.clamp(tonumber(radius) or tonumber(App.Config.EventLootRadius) or 48, 16, 80)
-    local deadline = os.clock() + dur
+local function SweepLootAround(centerPos, duration, radius, minStaySec)
+    local dur = math.clamp(tonumber(duration) or tonumber(App.Config.EventLootSec) or 9, 2, 30)
+    local maxR = math.clamp(tonumber(radius) or tonumber(App.Config.EventLootRadius) or 54, 18, 90)
+    local minStay = math.min(dur, tonumber(minStaySec) or 2.6)
+    local startedAt = os.clock()
+    local deadline = startedAt + dur
     local emptySince = nil
     while App.Alive() and os.clock() < deadline do
         local col = Resolver.Get("Collectibles")
@@ -954,30 +974,34 @@ local function SweepLootAround(centerPos, duration, radius)
         for _, p in ipairs(col:GetChildren()) do
             if p:IsA("BasePart") and p.Parent and p.Transparency < 0.72 then
                 local fromCenter = (p.Position - centerPos).Magnitude
-                if fromCenter <= maxR and math.abs(p.Position.Y - centerPos.Y) <= 18 then
-                    local d = (p.Position - hrp.Position).Magnitude
+                local fromMe = (p.Position - hrp.Position).Magnitude
+                if (fromCenter <= maxR or fromMe <= 28) and math.abs(p.Position.Y - centerPos.Y) <= 28 then
                     local rareBonus = 0
                     if App.Config.PrioritizeRareTokens then
                         local dec = p:FindFirstChildOfClass("Decal")
                         local tex = dec and tostring(dec.Texture or "") or ""
-                        -- Приоритет редким токенам (тикеты, воск, экстракты, звёздное желе и т.д.)
-                        if p.Color ~= Color3.fromRGB(248, 248, 248) or string.find(tex, "Ticket", 1, true) then
+                        if p:FindFirstChildOfClass("ParticleEmitter") or p:FindFirstChildOfClass("Sparkles") then
+                            rareBonus = 24
+                        elseif p.Color ~= Color3.fromRGB(248, 248, 248) or string.find(tex, "Ticket", 1, true) then
                             rareBonus = 14
                         end
                     end
-                    local score = d - rareBonus
+                    local score = fromMe - rareBonus
                     if score < bestScore then bestScore = score; best = p end
                 end
             end
         end
         if best then
             emptySince = nil
-            Mover.WalkTo(best.Position, 1.35, 3.8, true)
-            Farm.Stats.Tokens = Farm.Stats.Tokens + 1
+            Mover.WalkTo(best.Position, 1.35, 3.6, true)
+            Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1
         else
-            if not emptySince then emptySince = os.clock()
-            elseif (os.clock() - emptySince) >= 1.35 then break end
-            task.wait(0.12)
+            local now = os.clock()
+            if (now - startedAt) >= minStay then
+                if not emptySince then emptySince = now
+                elseif (now - emptySince) >= 1.5 then break end
+            end
+            task.wait(0.10)
         end
     end
 end
@@ -1005,16 +1029,16 @@ local function extractSpawnerTimer(spawner)
 end
 
 local TRACKED_MOBS = {
-    { key = "Werewolf",     label = "Werewolf",     field = "Cactus Field" },
-    { key = "Spider",       label = "Spider",       field = "Spider Field" },
-    { key = "Mantis",       label = "Mantis",       field = "Pine Tree Forest" },
-    { key = "Scorpion",     label = "Scorpion",     field = "Rose Field" },
-    { key = "Rhino",        label = "Rhino Beetle", field = "Blue Flower Field" },
-    { key = "Ladybug",      label = "Ladybug",      field = "Strawberry Field" },
-    { key = "King Beetle",  label = "King Beetle",  field = nil },
-    { key = "Tunnel Bear",  label = "Tunnel Bear",  field = nil },
-    { key = "Mondo",        label = "Mondo Chick",  field = "Mountain Top Field" },
-    { key = "Coconut Crab", label = "Coconut Crab", field = "Coconut Field" },
+    { key = "Werewolf",     label = "Werewolf",     field = "Cactus Field",       cfgKey = "KillWerewolf" },
+    { key = "Spider",       label = "Spider",       field = "Spider Field",       cfgKey = "KillSpider" },
+    { key = "Mantis",       label = "Mantis",       field = "Pine Tree Forest",   cfgKey = "KillMantis" },
+    { key = "Scorpion",     label = "Scorpion",     field = "Rose Field",         cfgKey = "KillScorpion" },
+    { key = "Rhino",        label = "Rhino Beetle", field = "Blue Flower Field",  cfgKey = "KillRhino" },
+    { key = "Ladybug",      label = "Ladybug",      field = "Strawberry Field",   cfgKey = "KillLadybug" },
+    { key = "King Beetle",  label = "King Beetle",  field = nil,                  cfgKey = nil },
+    { key = "Tunnel Bear",  label = "Tunnel Bear",  field = nil,                  cfgKey = nil },
+    { key = "Mondo",        label = "Mondo Chick",  field = "Mountain Top Field", cfgKey = "KillMondo" },
+    { key = "Coconut Crab", label = "Coconut Crab", field = "Coconut Field",      cfgKey = nil },
 }
 
 function Timers.GetAllMobs()
@@ -1034,7 +1058,7 @@ function Timers.GetAllMobs()
                 end
             end
         end
-        table.insert(res, { label = info.label, field = info.field, ready = anyReady, text = bestText })
+        table.insert(res, { key = info.key, label = info.label, field = info.field, cfgKey = info.cfgKey, ready = anyReady, text = bestText })
     end
     return res
 end
@@ -1043,29 +1067,97 @@ function Timers.GetReadyBugFields()
     local list = {}
     local seen = {}
     for _, m in ipairs(Timers.GetAllMobs()) do
-        if m.ready and m.field and m.label ~= "Mondo Chick" and m.label ~= "Coconut Crab" and not seen[m.field] then
+        if m.ready and m.field and m.cfgKey and App.Config[m.cfgKey] == true and not seen[m.field] then
             seen[m.field] = true
-            table.insert(list, { field = m.field, mob = m.label })
+            table.insert(list, { field = m.field, mob = m.label, key = m.key })
         end
     end
     return list
 end
 
--- Умный Auto Bug Run: летит ТОЛЬКО к тем мобам, у которых таймер респавна уже 0 (READY)!
-function Farm.RunBugRun()
+local function FindLiveMobNear(centerPos, maxDist)
+    local folder = Resolver.Get("Monsters")
+    if not folder then return nil, nil end
+    local best, bestPos, bestD = nil, nil, maxDist or 90
+    for _, m in ipairs(folder:GetChildren()) do
+        local pp = (m:IsA("BasePart") and m) or (m:IsA("Model") and (m.PrimaryPart or m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart", true)))
+        if pp and pp.Parent then
+            local d = (pp.Position - centerPos).Magnitude
+            if d < bestD then bestD = d; best = m; bestPos = pp.Position end
+        end
+    end
+    return best, bestPos
+end
+
+local function IsMobKeyStillReady(mobKey)
+    local folder = Resolver.Get("MonsterSpawners")
+    if not folder then return false end
+    local lowKey = string.lower(tostring(mobKey or ""))
+    for _, sp in ipairs(folder:GetChildren()) do
+        if string.find(string.lower(sp.Name), lowKey, 1, true) then
+            local rdy = extractSpawnerTimer(sp)
+            if rdy then return true end
+        end
+    end
+    return false
+end
+
+-- Умный гибкий Auto Bug Run: летит ТОЛЬКО к выбранным READY-мобам, ЖДЁТ убийства и пылесосит ВЕСЬ лут!
+function Farm.RunBugRun(manual)
     local readyList = Timers.GetReadyBugFields()
     if #readyList == 0 then return false end
     Farm.State = "BUG RUN"
     Farm.Stats.BugRuns = Farm.Stats.BugRuns + 1
-    App.Notify("Bug Run: " .. tostring(#readyList) .. " mobs READY!")
+    App.Notify("Bug Run: " .. tostring(#readyList) .. " выбранных мобов READY!")
+
+    local maxKillWait = math.clamp(tonumber(App.Config.MobKillWaitSec) or 15, 5, 45)
+    local lootSec = math.clamp(tonumber(App.Config.MobLootWaitSec) or 9, 3, 25)
+
     for _, entry in ipairs(readyList) do
-        if not App.Alive() or not App.Config.AutoFarm then break end
+        if not App.Alive() or (not manual and not App.Config.AutoFarm) then break end
         local fld = GetFieldByName(entry.field)
+        Farm.State = "KILL " .. string.upper(entry.mob)
         if Mover.SkyDropTo(fld.cf.Position, true) then
+            local waitStart = os.clock()
+            local killDeadline = waitStart + maxKillWait
+            local sawMob = false
+            local lastMobPos = fld.cf.Position
+            local orbitIdx = 0
+
+            -- 1. Ждём пока моб заспавнится и пчёлы его ДОБЬЮТ (кружим и уклоняемся)
+            while App.Alive() and (manual or App.Config.AutoFarm) and os.clock() < killDeadline do
+                local liveMob, mobPos = FindLiveMobNear(fld.cf.Position, 95)
+                if liveMob and mobPos then
+                    sawMob = true
+                    lastMobPos = mobPos
+                    local _, hrp, hum = Mover.GetChar()
+                    if hrp and hum and hum.Health > 0 then
+                        orbitIdx = orbitIdx + 1
+                        local ang = orbitIdx * 1.15
+                        local kitePos = fld.cf.Position + Vector3.new(math.cos(ang) * 16, 0, math.sin(ang) * 16)
+                        if App.Config.MobDodge and (hrp.Position - mobPos).Magnitude < 16 then
+                            pcall(function() hum.Jump = true end)
+                        end
+                        Mover.WalkTo(kitePos, 0.75, 4.5, true)
+                    end
+                else
+                    -- Если уже видели моба и он пропал, ИЛИ таймер спавнера ушёл на КД -> моб УБИТ!
+                    if sawMob or ((os.clock() - waitStart) >= 2.2 and not IsMobKeyStillReady(entry.key)) then
+                        break
+                    end
+                    -- Пока моб ещё спавнится, слегка двигаемся по центру поля
+                    orbitIdx = orbitIdx + 1
+                    local ang = orbitIdx * 1.2
+                    Mover.WalkTo(fld.cf.Position + Vector3.new(math.cos(ang) * 10, 0, math.sin(ang) * 10), 0.65, 4.0, true)
+                end
+                task.wait(0.08)
+            end
+
+            -- 2. Моб убит! Ждём 0.65с пока все токены разлетятся и упадут, затем ПЫЛЕСОСИМ ВСЁ!
             if App.Config.LootAfterBugRun then
-                SweepLootAround(fld.cf.Position, App.Config.EventLootSec, App.Config.EventLootRadius)
-            else
-                SweepLootAround(fld.cf.Position, 3.5, 30)
+                Farm.State = "LOOT " .. string.upper(entry.mob)
+                task.wait(0.65)
+                SweepLootAround(lastMobPos, lootSec, App.Config.EventLootRadius, 2.8)
             end
         end
     end
@@ -1229,18 +1321,19 @@ local function PickLootTarget(field)
     local balPos = FindFieldBalloonPos(field)
     local best, bestScore = nil, 9e9
 
-    local function eligible(part)
+    local function eligible(part, extraMargin)
         local exp = Farm.TokenBlack[part]
         if exp and now < exp then return false end
         if exp then Farm.TokenBlack[part] = nil; Farm.TokenTries[part] = nil end
-        return part:IsA("BasePart") and part.Parent and IsInField(part.Position, field, 1.5)
+        return part:IsA("BasePart") and part.Parent and IsInField(part.Position, field, extraMargin or 1.5)
     end
 
     if App.Config.CollectTokens then
         local col = Resolver.Get("Collectibles")
         if col then
             for _, p in ipairs(col:GetChildren()) do
-                if eligible(p) and p.Transparency < 0.72 then
+                -- Отрицательный margin (-10) РАСШИРЯЕТ зону на +10 стадов за край поля (подбирает лут с мобов!)
+                if eligible(p, -10) and p.Transparency < 0.72 then
                     local d = (p.Position - hrp.Position).Magnitude
                     if d <= maxR then
                         local bonus = (p:FindFirstChildWhichIsA("Decal") and 14 or 0)
@@ -1302,29 +1395,83 @@ local function PickLootTarget(field)
     return best
 end
 
+local function GetFieldContaining(pos, expand)
+    expand = expand or 10
+    for _, f in ipairs(FIELDS) do
+        local realF = GetFieldByName(f.name)
+        if IsInField(pos, realF, -expand) then
+            return realF
+        end
+    end
+    return nil
+end
+
 local function FindEventTarget()
+    local _, hrp = Mover.GetChar()
+    local myPos = hrp and hrp.Position or Vector3.zero
+
     if App.Config.AutoVicious then
         local pf = Resolver.Get("Particles")
         local v = pf and pf:FindFirstChild("Vicious")
-        if v and v:IsA("BasePart") then return v.Position, "VICIOUS" end
+        if v and v:IsA("BasePart") then
+            local fld = GetFieldContaining(v.Position, 14)
+            if fld then
+                return Vector3.new(v.Position.X, fld.cf.Position.Y + 2, v.Position.Z), "VICIOUS"
+            end
+        end
     end
     if App.Config.AutoPuffshrooms then
         local hap = Resolver.Get("Happenings")
         local puf = hap and hap:FindFirstChild("Puffshrooms")
         if puf then
+            local bestPos, bestDist = nil, 1e9
             for _, m in ipairs(puf:GetChildren()) do
-                local pp = m:IsA("BasePart") and m or m:FindFirstChildWhichIsA("BasePart", true)
-                if pp then return pp.Position, "PUFFSHROOM" end
+                -- Берём именно ножку гриба (или самую нижнюю часть), НИКОГДА не летящие споры в небе!
+                local pp = m:FindFirstChild("Puffball Stem")
+                if not (pp and pp:IsA("BasePart")) then
+                    local lowestY = 1e9
+                    if m:IsA("BasePart") then
+                        pp = m
+                    else
+                        for _, d in ipairs(m:GetDescendants()) do
+                            if d:IsA("BasePart") and d.Position.Y < lowestY then
+                                lowestY = d.Position.Y; pp = d
+                            end
+                        end
+                    end
+                end
+                if pp and pp.Parent then
+                    local fld = GetFieldContaining(pp.Position, 12)
+                    if fld and math.abs(pp.Position.Y - fld.cf.Position.Y) <= 22 then
+                        local grounded = Vector3.new(pp.Position.X, fld.cf.Position.Y + 2, pp.Position.Z)
+                        local dist = (grounded - myPos).Magnitude
+                        if dist < bestDist then
+                            bestDist = dist; bestPos = grounded
+                        end
+                    end
+                end
             end
+            if bestPos then return bestPos, "PUFFSHROOM" end
         end
     end
     if App.Config.AutoSprouts then
         local sp = Resolver.Get("Sprouts")
         if sp then
+            local bestPos, bestDist = nil, 1e9
             for _, m in ipairs(sp:GetChildren()) do
                 local pp = m:IsA("BasePart") and m or m:FindFirstChildWhichIsA("BasePart", true)
-                if pp then return pp.Position, "SPROUT" end
+                if pp and pp.Parent then
+                    local fld = GetFieldContaining(pp.Position, 12)
+                    if fld then
+                        local grounded = Vector3.new(pp.Position.X, fld.cf.Position.Y + 2, pp.Position.Z)
+                        local dist = (grounded - myPos).Magnitude
+                        if dist < bestDist then
+                            bestDist = dist; bestPos = grounded
+                        end
+                    end
+                end
             end
+            if bestPos then return bestPos, "SPROUT" end
         end
     end
     return nil, nil
@@ -1370,7 +1517,7 @@ function Farm.Step()
     end
 
     -- Auto Bug Run (тикеты + черника) по таймеру
-    local bugIv = math.clamp(tonumber(App.Config.BugRunIntervalMin) or 20, 8, 60) * 60
+    local bugIv = math.clamp(tonumber(App.Config.BugRunIntervalMin) or 20, 5, 60) * 60
     if App.Config.AutoBugRun and (os.clock() - Farm.LastBugRun) >= bugIv then
         Farm.LastBugRun = os.clock()
         Farm.RunBugRun()
@@ -1402,7 +1549,7 @@ function Farm.Step()
             end
             if nearTok then
                 Mover.WalkTo(nearTok.Position, 1.1, 3.8, false)
-                Farm.Stats.Tokens = Farm.Stats.Tokens + 1
+                Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1
             else
                 Mover.WalkTo(evPos, 1.8, 4.5, false)
             end
@@ -1436,8 +1583,7 @@ function Farm.Step()
         end
     end
 
-    if Farm.State == "Idle" or Farm.State == "Planter" or Farm.State == "BUG RUN"
-        or Farm.State == "VICIOUS" or Farm.State == "PUFFSHROOM" or Farm.State == "SPROUT" then
+    if Farm.State ~= "GoField" and Farm.State ~= "Collect" and Farm.State ~= "Convert" then
         Farm.State = "GoField"
 
     elseif Farm.State == "GoField" then
@@ -1465,18 +1611,55 @@ function Farm.Step()
 
         Collector.EnsureEquipped()
         local f = Farm.GetField()
-        if not IsInField(hrp.Position, f, -8) then Farm.State = "GoField"; return end
+        if not IsInField(hrp.Position, f, -16) then Farm.State = "GoField"; return end
 
         local maxSp = math.clamp(tonumber(App.Config.SprinklerCount) or 1, 1, 4)
-        if App.Config.AutoSprinkler and not Farm.SprinklerDone and Farm.SprinklerTries < maxSp then
-            local off = SPRINKLER_OFFSETS[Farm.SprinklerTries + 1] or Vector2.new(0, 0)
-            local spPos = (f.cf * CFrame.new(off.X * f.size.X * 0.4, 0, off.Y * f.size.Z * 0.4)).Position
-            if maxSp > 1 and (hrp.Position - spPos).Magnitude > 6 then Mover.WalkTo(spPos, 2.0, 4.5) end
-            if hum.FloorMaterial ~= Enum.Material.Air then
-                if Remotes.Fire("PlayerActivesCommand", 0.85, "Sprinkler", { Name = "Sprinkler Builder" }) then
-                    Farm.SprinklerTries = Farm.SprinklerTries + 1
-                    if Farm.SprinklerTries >= maxSp then Farm.SprinklerDone = true end
-                    task.wait(0.22)
+        if App.Config.AutoSprinkler and not Farm.SprinklerDone and Farm.SprinklerTries < (maxSp + 2) then
+            local function countFieldSprinklers()
+                local g = Resolver.Get("Gadgets")
+                if not g then return 0 end
+                local c = 0
+                for _, obj in ipairs(g:GetChildren()) do
+                    if string.find(string.lower(obj.Name), "sprinkler", 1, true) or string.find(string.lower(obj.Name), "saturator", 1, true) then
+                        local pp = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+                        if pp and IsInField(pp.Position, f, -6) then c = c + 1 end
+                    end
+                end
+                return c
+            end
+
+            local beforeCnt = countFieldSprinklers()
+            if beforeCnt >= maxSp then
+                Farm.SprinklerDone = true
+            else
+                local slotI = math.clamp(beforeCnt + 1, 1, 4)
+                local off = SPRINKLER_OFFSETS[slotI] or Vector2.new(0, 0)
+                local spPos = (f.cf * CFrame.new(off.X * f.size.X * 0.36, 0, off.Y * f.size.Z * 0.36)).Position
+                if (hrp.Position - spPos).Magnitude > 6 then
+                    Mover.WalkTo(spPos, 2.2, 4.0)
+                end
+                -- BSS требует чтобы персонаж стоял на земле и не бежал в момент установки спринклера!
+                Mover.StopWalk()
+                local waitGround = os.clock() + 1.0
+                while App.Alive() and os.clock() < waitGround do
+                    if hum.FloorMaterial ~= Enum.Material.Air and hrp.AssemblyLinearVelocity.Magnitude < 2.5 then break end
+                    task.wait(0.05)
+                end
+                task.wait(0.10)
+                Remotes.Fire("PlayerActivesCommand", 0.35, "Sprinkler", { Name = "Sprinkler Builder" })
+                task.wait(0.30)
+                -- Резервный способ: нажать клавишу 1 (слот спринклера в BSS), если ремоут не поставил
+                if countFieldSprinklers() <= beforeCnt and VirtualInputManager and not App.IsCursorOverGui() then
+                    pcall(function()
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.One, false, game)
+                        task.wait(0.06)
+                        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.One, false, game)
+                    end)
+                    task.wait(0.28)
+                end
+                Farm.SprinklerTries = Farm.SprinklerTries + 1
+                if countFieldSprinklers() >= maxSp or Farm.SprinklerTries >= (maxSp + 2) then
+                    Farm.SprinklerDone = true
                 end
             end
         end
@@ -1829,7 +2012,7 @@ end)
 
 App.Janitor:Add(RunService.Heartbeat:Connect(function()
     if not App.Alive() then return end
-    if App.Config.AutoDig and Farm.State ~= "Convert" and Farm.State ~= "GoField" and Farm.State ~= "Planter" then
+    if App.Config.AutoDig and not Mover.Holding and Farm.State ~= "Convert" and Farm.State ~= "GoField" and Farm.State ~= "Planter" then
         pcall(Collector.Swing)
     else
         releaseSafeMouse()
@@ -3555,24 +3738,59 @@ do
     end
     onTheme(function(nt) timersCard.BackgroundColor3 = nt.Card; tStroke.Color = nt.Stroke end)
 
-    AddSection(p, "Охота на грибы, спрауты и мобов", "Авто-поиск целей + полный сбор выпавшего лута")
+    AddSection(p, "Умный Auto Bug Run и ожидание убийства", "Ждёт реальной смерти моба и пылесосит ВСЕ выбитые токены")
+    AddToggle(p, "Умный Auto Bug Run", "Летит ТОЛЬКО к выбранным ниже мобам, когда их таймер READY", "AutoBugRun")
+    AddSlider(p, "Интервал Bug Run (мин)", "BugRunIntervalMin", 5, 60, 1, function(v) return tostring(math.floor(v)) .. " мин" end)
+    AddToggle(p, "Лутать ВЕСЬ лут с мобов", "Ждёт падения токенов и пылесосит всё вокруг места смерти моба", "LootAfterBugRun")
+    AddSlider(p, "Макс. ожидание убийства моба", "MobKillWaitSec", 5, 45, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
+    AddSlider(p, "Время пылесоса лута с моба", "MobLootWaitSec", 3, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
+    AddButton(p, "▶ ЗАПУСТИТЬ BUG RUN СЕЙЧАС (ВЫБРАННЫЕ READY)", true, function()
+        local ran = Farm.RunBugRun(true)
+        if not ran then App.Notify("Нет выбранных READY мобов сейчас") end
+    end)
+
+    AddSection(p, "Кого убивать (Гибкий выбор мобов)", "Включай только тех мобов, которых хочешь фармить")
+    AddButton(p, "★ ВКЛЮЧИТЬ ВСЕХ ОБЫЧНЫХ МОБОВ", false, function()
+        App.Config.KillWerewolf = true
+        App.Config.KillSpider = true
+        App.Config.KillMantis = true
+        App.Config.KillScorpion = true
+        App.Config.KillRhino = true
+        App.Config.KillLadybug = true
+        App.SaveConfig(); RefreshAllControls()
+        App.Notify("Включены все 6 обычных мобов!")
+    end)
+    AddButton(p, "✕ ВЫКЛЮЧИТЬ ВСЕХ МОБОВ", false, function()
+        App.Config.KillWerewolf = false
+        App.Config.KillSpider = false
+        App.Config.KillMantis = false
+        App.Config.KillScorpion = false
+        App.Config.KillRhino = false
+        App.Config.KillLadybug = false
+        App.Config.KillMondo = false
+        App.Config.AutoVicious = false
+        App.SaveConfig(); RefreshAllControls()
+        App.Notify("Все мобы выключены!")
+    end)
+    AddToggle(p, "Убивать Werewolf (Cactus)", "Топ дроп тикетов, черники и мёда", "KillWerewolf")
+    AddToggle(p, "Убивать Spider (Spider Field)", "Тикеты, клубника, черника и ферменты", "KillSpider")
+    AddToggle(p, "Убивать Mantis (Pine Tree)", "Черника, ананасы, тикеты", "KillMantis")
+    AddToggle(p, "Убивать Scorpion (Rose Field)", "Тикеты, клубника, роял джелли", "KillScorpion")
+    AddToggle(p, "Убивать Rhino Beetle (Blue Flower)", "Черника для Blue Extracts / Tide Popper", "KillRhino")
+    AddToggle(p, "Убивать Ladybug (Strawberry)", "Клубника и тикеты (по желанию)", "KillLadybug")
+    AddToggle(p, "Убивать Mondo Chick (Mountain Top)", "Босс — жирный дроп, но долгий бой", "KillMondo")
+    AddToggle(p, "Охота на Vicious Bee", "Авто-атака Vicious Bee ради стингеров", "AutoVicious")
+    AddToggle(p, "Лутать стингеры с Vicious", "Пылесосит все выпавшие токены после победы над Vicious", "LootAfterVicious")
+
+    AddSection(p, "Охота на грибы и спрауты", "Авто-поиск + полный сбор выпавшего лута")
     AddToggle(p, "Авто-грибы (Puffshrooms)", "Охота на грибы ради Swirled Wax и тикетов", "AutoPuffshrooms")
     AddToggle(p, "Лутать ВЕСЬ лут с грибов", "После взрыва гриба пылесосит весь воск, тикеты и токены", "LootAfterPuffshroom")
     AddToggle(p, "Авто-спрауты (Sprouts)", "Лопать спрауты ради тикетов, черники и ресурсов", "AutoSprouts")
     AddToggle(p, "Лутать ВЕСЬ лут со спраутов", "Пылесосит все выпавшие токены после взрыва спраута", "LootAfterSprout")
-    AddToggle(p, "Умный Auto Bug Run", "Летит ТОЛЬКО на поля, где мобы уже READY по таймеру", "AutoBugRun")
-    AddSlider(p, "Интервал Bug Run (мин)", "BugRunIntervalMin", 5, 60, 1, function(v) return tostring(math.floor(v)) .. " мин" end)
-    AddToggle(p, "Лутать лут с мобов Bug Run", "Полный сбор токенов, тикетов и черники с убитых мобов", "LootAfterBugRun")
-    AddButton(p, "▶ ЗАПУСТИТЬ BUG RUN СЕЙЧАС (READY МОБЫ)", false, function()
-        local ran = Farm.RunBugRun()
-        if not ran then App.Notify("Сейчас нет READY мобов") end
-    end)
-    AddToggle(p, "Охота на Vicious Bee", "Авто-атака Vicious Bee ради стингеров", "AutoVicious")
-    AddToggle(p, "Лутать стингеры с Vicious", "Пылесосит все выпавшие токены после победы над Vicious", "LootAfterVicious")
 
-    AddSection(p, "Настройка пылесоса лута (Грибы / Спрауты / Мобы / Плантеры)")
-    AddSlider(p, "Время сбора лута после события", "EventLootSec", 2, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
-    AddSlider(p, "Радиус сбора лута после события", "EventLootRadius", 16, 80, 2, function(v) return tostring(math.floor(v)) .. " st" end)
+    AddSection(p, "Общие параметры пылесоса лута")
+    AddSlider(p, "Время сбора (Грибы / Спрауты / Плантеры)", "EventLootSec", 2, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
+    AddSlider(p, "Радиус пылесоса лута (все события и мобы)", "EventLootRadius", 18, 90, 2, function(v) return tostring(math.floor(v)) .. " st" end)
 
     AddSection(p, "Полевой лут (во время обычного фарма)")
     AddToggle(p, "Авто-лут на поле", "Главный переключатель сбора лута на поле", "AutoLoot")
@@ -3672,8 +3890,8 @@ do
 
     AddSection(p, "Низкий и быстрый полёт", "Без высокого взлёта в небо — максимальная скорость перелёта")
     AddToggle(p, "Низкий прямой полёт (Direct Low Fly)", "Летит низко и мгновенно приземляется без зависаний", "DirectLowFly")
-    AddSlider(p, "Скорость полёта (FlySpeed)", "FlySpeed", 60, 220, 2, function(v) return tostring(math.floor(v)) end)
-    AddSlider(p, "Высота полёта (SkyHeight)", "SkyHeight", 4, 55, 1, function(v) return tostring(math.floor(v)) .. " st" end)
+    AddSlider(p, "Скорость полёта (FlySpeed)", "FlySpeed", 50, 150, 2, function(v) return tostring(math.floor(v)) end)
+    AddSlider(p, "Высота полёта (SkyHeight)", "SkyHeight", 6, 55, 1, function(v) return tostring(math.floor(v)) .. " st" end)
 
     AddSection(p, "Быстрые перелёты на поля")
     for _, fName in ipairs({ "Pine Tree Forest", "Blue Flower Field", "Bamboo Field", "Stump Field", "Coconut Field", "Pepper Patch", "Mountain Top Field" }) do
