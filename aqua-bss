@@ -421,6 +421,7 @@ end
 -- // -------------------------------------------------------------------------
 -- // 3. MOVER (SKY-DROP + WALK), PROTECTION & SHOP-SAFE AUTO-DIG
 -- // -------------------------------------------------------------------------
+local Farm = { State = "Idle" } -- Предварительное объявление (доступен внутри Mover и Heartbeat!)
 local Mover = {
     Token = 0, Tween = nil, Holding = nil, HoldingHum = nil,
     SavedCollide = {}, NoclipActive = false, NoclipConn = nil,
@@ -838,7 +839,7 @@ end
 -- // -------------------------------------------------------------------------
 -- // 4. FARM ENGINE: CLOUDS, BALLOONS, BUG RUN (TICKETS), 9-SLOT PLANTERS
 -- // -------------------------------------------------------------------------
-local Farm = {
+Farm = {
     State = "Idle",
     StepIdx = 0,
     SprinklerDone = false,
