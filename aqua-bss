@@ -819,9 +819,9 @@ do (function()
             local stStr = tostring(E.Farm.State or "")
             if E.Config.AutoOptimalSpeed and E.Config.AutoFarm then
                 if string.sub(stStr, 1, 4) == "PUFF" or stStr == "SPROUT" then
-                    ws = 66
+                    ws = 68
                 elseif string.sub(stStr, 1, 4) == "LOOT" then
-                    ws = 82
+                    ws = 96 -- Турбо-спринт при пылесосе токенов!
                 end
             end
             if hum.WalkSpeed < ws or (not E.Config.AutoFarm and hum.WalkSpeed ~= ws) or (E.Config.AutoOptimalSpeed and hum.WalkSpeed > ws + 6) then
@@ -1372,7 +1372,7 @@ do (function()
     function Farm.SweepLootAround(centerPos, duration, radius, minStaySec)
         local dur = math.clamp(tonumber(duration) or tonumber(E.Config.EventLootSec) or 10, 3, 30)
         local maxR = math.clamp(tonumber(radius) or tonumber(E.Config.EventLootRadius) or 58, 20, 95)
-        local minStay = math.min(dur, tonumber(minStaySec) or 3.0)
+        local minStay = math.min(dur, tonumber(minStaySec) or 0.90)
         local startedAt = os.clock()
         local deadline = startedAt + dur
         local emptySince = nil
@@ -1398,7 +1398,7 @@ do (function()
                                 local dec = p:FindFirstChildOfClass("Decal")
                                 local tex = dec and tostring(dec.Texture or "") or ""
                                 if string.find(tex, "1629547638", 1, true) then
-                                    rareBonus = 48
+                                    rareBonus = 52
                                 elseif p:FindFirstChildOfClass("ParticleEmitter") or p:FindFirstChildOfClass("Sparkles") then
                                     rareBonus = 30
                                 elseif p.Color ~= Color3.fromRGB(248, 248, 248) or string.find(tex, "Ticket", 1, true) then
@@ -1413,7 +1413,7 @@ do (function()
             end
             if best then
                 emptySince = nil
-                local tokDeadline = os.clock() + 1.35
+                local tokDeadline = os.clock() + 0.78
                 local lastMove = 0
                 local picked = false
                 while E.Alive() and os.clock() < tokDeadline and os.clock() < deadline do
@@ -1424,16 +1424,15 @@ do (function()
                     if not hNow or not humNow or humNow.Health <= 0 then break end
                     local tPos = best.Position
                     local flatD = Vector2.new(hNow.Position.X - tPos.X, hNow.Position.Z - tPos.Z).Magnitude
-                    if hasFTI and flatD <= 9 then
+                    if hasFTI and flatD <= 12 then
                         pcall(firetouchinterest, hNow, best, 0)
                         pcall(firetouchinterest, hNow, best, 1)
                     end
-                    if flatD <= 1.6 and math.abs(hNow.Position.Y - tPos.Y) <= 10 then
-                        task.wait(0.05)
-                        if not best.Parent or best.Transparency >= 0.92 then picked = true end
+                    if flatD <= 2.0 and math.abs(hNow.Position.Y - tPos.Y) <= 10 then
+                        picked = true
                         break
                     end
-                    if (os.clock() - lastMove) >= 0.12 then
+                    if (os.clock() - lastMove) >= 0.07 then
                         lastMove = os.clock()
                         pcall(function() if humNow.Sit then humNow.Sit = false end; humNow:MoveTo(tPos) end)
                     end
@@ -1445,9 +1444,9 @@ do (function()
             else
                 if (now - startedAt) >= minStay then
                     if not emptySince then emptySince = now
-                    elseif (now - emptySince) >= 1.8 then break end
+                    elseif (now - emptySince) >= 0.45 then break end
                 end
-                task.wait(0.06)
+                task.wait(0.04)
             end
         end
     end
@@ -1591,20 +1590,20 @@ do (function()
                     else
                         if sawMob then
                             if not noMobSince then noMobSince = os.clock()
-                            elseif (os.clock() - noMobSince) >= 1.10 then break end
-                        elseif (os.clock() - waitStart) >= 2.5 and not isMobKeyStillReady(entry.key) then
+                            elseif (os.clock() - noMobSince) >= 0.65 then break end
+                        elseif (os.clock() - waitStart) >= 2.2 and not isMobKeyStillReady(entry.key) then
                             break
                         end
                         orbitIdx = orbitIdx + 1
                         local ang = orbitIdx * 1.2
                         E.Mover.WalkTo(fld.cf.Position + Vector3.new(math.cos(ang) * 10, 0, math.sin(ang) * 10), 0.55, 4.0, true)
                     end
-                    task.wait(0.08)
+                    task.wait(0.06)
                 end
 
                 if E.Config.LootAfterBugRun then
                     Farm.State = "LOOT " .. string.upper(entry.mob)
-                    Farm.SweepLootAround(lastMobPos, lootSec, E.Config.EventLootRadius, 3.2)
+                    Farm.SweepLootAround(lastMobPos, lootSec, E.Config.EventLootRadius, 0.95)
                 end
             end
         end
@@ -2161,15 +2160,15 @@ do (function()
         end
 
         if Farm.State ~= "Convert" then
-            -- Приоритет #1: Обязательный пылесос лута после взрыва гриба/спраута!
+            -- Приоритет #1: Обязательный турбо-пылесос лута после взрыва гриба/спраута!
             if Farm.PendingLoot then
                 local pend = Farm.PendingLoot
                 Farm.PendingLoot = nil
                 if pend.pos and (hrp.Position - pend.pos).Magnitude <= 85 then
                     Farm.State = "LOOT " .. tostring(pend.tag or "EVENT")
-                    E.Notify("Пылесошу ВЕСЬ лут (" .. tostring(pend.tag) .. ")!")
-                    task.wait(0.85)
-                    Farm.SweepLootAround(pend.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 3.0)
+                    E.Notify("Турбо-сбор лута (" .. tostring(pend.tag) .. ")!")
+                    task.wait(0.35)
+                    Farm.SweepLootAround(pend.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 0.90)
                     return
                 end
             end
@@ -2205,9 +2204,9 @@ do (function()
                         or (prev.tag == "VICIOUS" and E.Config.LootAfterVicious)
                     if shouldSweep and prev.pos and (hrp.Position - prev.pos).Magnitude <= 85 then
                         Farm.State = "LOOT " .. prev.tag
-                        E.Notify("Гриб/событие лопнуло — пылесошу ВЕСЬ лут!")
-                        task.wait(0.85)
-                        Farm.SweepLootAround(prev.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 3.0)
+                        E.Notify("Гриб/событие лопнуло — турбо-сбор лута!")
+                        task.wait(0.35)
+                        Farm.SweepLootAround(prev.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 0.90)
                     end
                     if not evPos then Farm.State = "GoField" end
                     return
