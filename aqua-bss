@@ -290,6 +290,8 @@ do (function()
         KillRhino = true,
         KillLadybug = false,
         KillMondo = false,
+        KillCocoCrab = false,
+        CrabSkyHeight = 24,
         MobKillWaitSec = 15,
         MobLootWaitSec = 9,
 
@@ -1542,6 +1544,7 @@ do (function()
         end
         return false
     end
+    E.Timers.IsMobReady = isMobKeyStillReady
 
     function Farm.RunBugRun(manual)
         local readyList = E.Timers.GetReadyBugFields()
@@ -1606,6 +1609,84 @@ do (function()
                     Farm.SweepLootAround(lastMobPos, lootSec, E.Config.EventLootRadius, 0.95)
                 end
             end
+        end
+        return true
+    end
+
+    -- Sky-Safe Coconut Crab Killer (висит в небе над полем без урона, пока пчёлы убивают краба, затем пылесосит ВЕСЬ дроп!)
+    function Farm.RunCoconutCrab(manual)
+        if not manual and not E.Config.KillCocoCrab then return false end
+        if not manual and not isMobKeyStillReady("Coconut Crab") then return false end
+
+        local fld = E.GetFieldByName("Coconut Field")
+        local _, hrp, hum = E.Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+
+        Farm.State = "CRAB SKY"
+        E.Notify("🦀 Лечу убивать Coconut Crab (безопасно в небе)!")
+        if not E.Mover.SkyDropTo(fld.cf.Position, true) then return false end
+
+        -- Короткая посадка на 0.6с чтобы заспавнить/заагрить краба
+        task.wait(0.60)
+        local skyH = math.clamp(tonumber(E.Config.CrabSkyHeight) or 24, 18, 34)
+        local basePos = fld.cf.Position + Vector3.new(0, skyH, 0)
+
+        local okRun = xpcall(function()
+            local char, cHrp, cHum = E.Mover.GetChar()
+            if not char or not cHrp or not cHum or cHum.Health <= 0 then return end
+            E.Mover.Release()
+            cHum.PlatformStand = true
+            cHrp.AssemblyLinearVelocity = Vector3.zero
+            cHrp.AssemblyAngularVelocity = Vector3.zero
+            cHrp.Anchored = true
+            cHrp.CFrame = CFrame.new(basePos)
+            E.Mover.Holding = cHrp
+            E.Mover.HoldingHum = cHum
+
+            local startT = os.clock()
+            local maxFight = 420 -- до 7 минут на убийство краба
+            local sawCrab = false
+            local noCrabSince = nil
+            local step = 0
+
+            while E.Alive() and (manual or E.Config.AutoFarm) and (os.clock() - startT) < maxFight do
+                local _, curHrp, curHum = E.Mover.GetChar()
+                if not curHrp or not curHum or curHum.Health <= 0 then break end
+
+                -- Плавно покачиваемся в небе ±4 стада, чтобы пчёлы активно били краба и не замирали
+                step = step + 1
+                local sway = Vector3.new(math.sin(step * 0.35) * 4.5, 0, math.cos(step * 0.25) * 4.5)
+                curHrp.CFrame = CFrame.new(basePos + sway)
+                curHrp.AssemblyLinearVelocity = Vector3.zero
+                curHrp.AssemblyAngularVelocity = Vector3.zero
+
+                local liveCrab = findLiveMobNear(fld.cf.Position, 105)
+                if liveCrab then
+                    sawCrab = true
+                    noCrabSince = nil
+                else
+                    if sawCrab then
+                        if not noCrabSince then noCrabSince = os.clock()
+                        elseif (os.clock() - noCrabSince) >= 1.8 then break end
+                    elseif (os.clock() - startT) >= 6.0 and not isMobKeyStillReady("Coconut Crab") then
+                        break
+                    end
+                end
+                task.wait(0.25)
+            end
+        end, function(err)
+            E.Guard.Log("CrabSky recovered: " .. tostring(err), true)
+        end)
+
+        E.Mover.Release()
+        if not okRun then return false end
+
+        -- Краб убит! Спускаемся на поле и пылесосим ВСЕ Tropical Drinks, Star Jelly, Tickets, Glitter, Coconuts!
+        if E.Alive() and (manual or E.Config.AutoFarm) then
+            Farm.State = "LOOT CRAB"
+            E.Notify("🦀 Coconut Crab убит! Собираю ВЕСЬ дроп!")
+            task.wait(0.75)
+            Farm.SweepLootAround(fld.cf.Position, 14, 72, 2.5)
         end
         return true
     end
@@ -1903,6 +1984,7 @@ do (function()
         if E.Config.CollectTokens then
             local col = E.Resolver.Get("Collectibles")
             if col then
+                local tokList = {}
                 for _, p in ipairs(col:GetChildren()) do
                     if eligible(p, -10) and p.Transparency < 0.50 then
                         local d = (p.Position - hrp.Position).Magnitude
@@ -1911,49 +1993,80 @@ do (function()
                             local tex = dec and tostring(dec.Texture or "") or ""
                             local bonus = dec and 14 or 0
                             if string.find(tex, "1629547638", 1, true) or string.find(string.lower(tex), "link", 1, true) then
-                                bonus = bonus + 44
+                                bonus = bonus + 48
                             elseif string.find(tex, "8277901755", 1, true) or string.find(tex, "8055428094", 1, true) then
-                                bonus = bonus + 32
+                                bonus = bonus + 34
                             elseif string.find(tex, "1472256444", 1, true) or string.find(tex, "253828517", 1, true)
                                 or string.find(tex, "1629649299", 1, true) or string.find(tex, "65867881", 1, true) then
-                                bonus = bonus + 26
+                                bonus = bonus + 28
                             end
                             if cloudPos and (p.Position - cloudPos).Magnitude <= 18 then bonus = bonus + 14 end
-                            if balPos and (p.Position - balPos).Magnitude <= 20 then bonus = bonus + 22 end
+                            if balPos and (p.Position - balPos).Magnitude <= 20 then bonus = bonus + 24 end
                             if E.Config.PrioritizeRareTokens then
                                 local c = p.Color
                                 if p:FindFirstChildOfClass("ParticleEmitter") or p:FindFirstChildOfClass("Sparkles") then
-                                    bonus = bonus + 36
+                                    bonus = bonus + 38
                                 elseif c.R > 0.85 and c.G > 0.65 and c.B < 0.35 then
-                                    bonus = bonus + 22
+                                    bonus = bonus + 24
                                 end
                             end
-                            if (d - bonus) < bestScore then bestScore = d - bonus; best = p end
+                            table.insert(tokList, { part = p, pos = p.Position, d = d, bonus = bonus })
                         end
                     end
+                end
+                local nTok = #tokList
+                for i = 1, nTok do
+                    local a = tokList[i]
+                    local cluster = 0
+                    for j = 1, nTok do
+                        if i ~= j and (a.pos - tokList[j].pos).Magnitude <= 11 then
+                            cluster = cluster + 7
+                            if cluster >= 28 then cluster = 28; break end
+                        end
+                    end
+                    local sc = a.d - (a.bonus + cluster)
+                    if sc < bestScore then bestScore = sc; best = a.part end
                 end
             end
         end
 
         local pf = E.Resolver.Get("Particles")
         if pf then
+            local bubList = {}
             for _, obj in ipairs(pf:GetChildren()) do
                 if eligible(obj) then
                     local n = obj.Name
                     local d = (obj.Position - hrp.Position).Magnitude
                     if d <= maxR then
-                        local bonus = nil
-                        if E.Config.CatchCoconuts and n == "WarningDisk" then bonus = 58
-                        elseif E.Config.PreciseTargets and n == "Crosshair" then bonus = 48
-                        elseif E.Config.PopBubbles and n == "Bubble" then bonus = 16
-                        elseif E.Config.StepFlames and n == "Flame" then bonus = 18
-                        elseif E.Config.CollectFuzzBombs and string.find(n, "Fuzz", 1, true) then bonus = 24
-                        elseif E.Config.CollectLeaves and string.find(n, "Leaf", 1, true) then bonus = 16
-                        elseif E.Config.CollectSparkles and string.find(n, "Sparkle", 1, true) then bonus = 14
-                        elseif E.Config.StandInMarks and string.find(n, "Mark", 1, true) then bonus = 10 end
-                        if bonus and (d - bonus) < bestScore then bestScore = d - bonus; best = obj end
+                        if E.Config.PopBubbles and n == "Bubble" then
+                            table.insert(bubList, { part = obj, pos = obj.Position, d = d })
+                        else
+                            local bonus = nil
+                            if E.Config.CatchCoconuts and n == "WarningDisk" then bonus = 58
+                            elseif E.Config.PreciseTargets and n == "Crosshair" then bonus = 48
+                            elseif E.Config.StepFlames and n == "Flame" then bonus = 18
+                            elseif E.Config.CollectFuzzBombs and string.find(n, "Fuzz", 1, true) then bonus = 24
+                            elseif E.Config.CollectLeaves and string.find(n, "Leaf", 1, true) then bonus = 16
+                            elseif E.Config.CollectSparkles and string.find(n, "Sparkle", 1, true) then bonus = 14
+                            elseif E.Config.StandInMarks and string.find(n, "Mark", 1, true) then bonus = 10 end
+                            if bonus and (d - bonus) < bestScore then bestScore = d - bonus; best = obj end
+                        end
                     end
                 end
+            end
+            local nBub = #bubList
+            for i = 1, nBub do
+                local a = bubList[i]
+                local nearBub = 0
+                for j = 1, nBub do
+                    if i ~= j and (a.pos - bubList[j].pos).Magnitude <= 11 then
+                        nearBub = nearBub + 1
+                        if nearBub >= 2 then break end
+                    end
+                end
+                local bubBonus = 16 + (nearBub >= 2 and 22 or (nearBub == 1 and 14 or 0))
+                if balPos and (a.pos - balPos).Magnitude <= 20 then bubBonus = bubBonus + 10 end
+                if (a.d - bubBonus) < bestScore then bestScore = a.d - bubBonus; best = a.part end
             end
         end
 
@@ -2160,15 +2273,15 @@ do (function()
         end
 
         if Farm.State ~= "Convert" then
-            -- Приоритет #1: Обязательный турбо-пылесос лута после взрыва гриба/спраута!
+            -- Приоритет #1: Обязательный турбо-пылесос лута после взрыва гриба/спраута (ловит обе волны дропа!)
             if Farm.PendingLoot then
                 local pend = Farm.PendingLoot
                 Farm.PendingLoot = nil
                 if pend.pos and (hrp.Position - pend.pos).Magnitude <= 85 then
                     Farm.State = "LOOT " .. tostring(pend.tag or "EVENT")
                     E.Notify("Турбо-сбор лута (" .. tostring(pend.tag) .. ")!")
-                    task.wait(0.35)
-                    Farm.SweepLootAround(pend.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 0.90)
+                    task.wait(0.25)
+                    Farm.SweepLootAround(pend.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 1.60)
                     return
                 end
             end
@@ -2176,6 +2289,11 @@ do (function()
             local evPos, evTag, evModel, evLvl, evRar = findEventTarget()
 
             if evTag ~= "PUFFSHROOM" then
+                if E.Config.KillCocoCrab and E.Timers.IsMobReady("Coconut Crab") then
+                    if Farm.RunCoconutCrab(false) then
+                        Farm.State = "GoField"; return
+                    end
+                end
                 if E.Config.AutoPlanters and (os.clock() - Farm.LastPlanterCycle) >= 45 then
                     Farm.LastPlanterCycle = os.clock()
                     if Farm.RunPlanterCycle(false) then
@@ -2205,8 +2323,8 @@ do (function()
                     if shouldSweep and prev.pos and (hrp.Position - prev.pos).Magnitude <= 85 then
                         Farm.State = "LOOT " .. prev.tag
                         E.Notify("Гриб/событие лопнуло — турбо-сбор лута!")
-                        task.wait(0.35)
-                        Farm.SweepLootAround(prev.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 0.90)
+                        task.wait(0.25)
+                        Farm.SweepLootAround(prev.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 1.60)
                     end
                     if not evPos then Farm.State = "GoField" end
                     return
@@ -2228,15 +2346,42 @@ do (function()
                         end
                     end
                     local col = E.Resolver.Get("Collectibles")
-                    local nearTok, nearD = nil, 32
+                    local nearTok, nearScore = nil, 9e9
                     if col and E.Config.AutoLoot then
+                        local evToks = {}
                         for _, tok in ipairs(col:GetChildren()) do
                             if tok:IsA("BasePart") and tok.Parent and tok.Transparency < 0.92 then
                                 if (tok.Position - evPos).Magnitude <= 34 then
                                     local td = (tok.Position - hrp.Position).Magnitude
-                                    if td < nearD then nearD = td; nearTok = tok end
+                                    if td <= 34 then
+                                        local dec = tok:FindFirstChildWhichIsA("Decal")
+                                        local tex = dec and tostring(dec.Texture or "") or ""
+                                        local tb = 0
+                                        if string.find(tex, "1629547638", 1, true) or string.find(string.lower(tex), "link", 1, true) then
+                                            tb = tb + 50
+                                        end
+                                        if tok:FindFirstChildOfClass("ParticleEmitter") or tok:FindFirstChildOfClass("Sparkles") then
+                                            tb = tb + 28
+                                        elseif tok.Color.R > 0.85 and tok.Color.G > 0.65 and tok.Color.B < 0.35 then
+                                            tb = tb + 14
+                                        end
+                                        table.insert(evToks, { part = tok, pos = tok.Position, td = td, tb = tb })
+                                    end
                                 end
                             end
+                        end
+                        local nEv = #evToks
+                        for i = 1, nEv do
+                            local a = evToks[i]
+                            local cl = 0
+                            for j = 1, nEv do
+                                if i ~= j and (a.pos - evToks[j].pos).Magnitude <= 10 then
+                                    cl = cl + 6
+                                    if cl >= 18 then cl = 18; break end
+                                end
+                            end
+                            local sc = a.td - (a.tb + cl)
+                            if sc < nearScore then nearScore = sc; nearTok = a.part end
                         end
                     end
                     if nearTok then
@@ -2292,6 +2437,20 @@ do (function()
                 E.Mover.WalkTo(f.cf.Position, 1.8, 5.0)
                 Farm.StuckPos = hrp.Position
                 Farm.StuckSince = os.clock()
+                return
+            end
+
+            -- Pollen-Stall Self-Healing Watchdog: if pollen doesn't grow for >12s, re-equip & reset center
+            if not Farm.LastPolGainAt or pol > (Farm.LastPolVal or 0) or pct >= 99 then
+                Farm.LastPolVal = pol
+                Farm.LastPolGainAt = os.clock()
+            elseif (os.clock() - Farm.LastPolGainAt) >= 12 then
+                Farm.LastPolVal = pol
+                Farm.LastPolGainAt = os.clock()
+                E.Collector.EnsureEquipped()
+                E.Collector.Swing()
+                pcall(function() hum.Jump = true end)
+                E.Mover.WalkTo(f.cf.Position, 1.8, 5.0)
                 return
             end
 
@@ -4025,6 +4184,34 @@ do (function()
             E.SaveConfig(); refreshAllControls()
             E.Notify("🍄 Режим Puffshroom Pro активирован!")
         end)
+        AddButton(p, "🎫 МАКСИМУМ ТИКЕТОВ (MAX TICKETS PRESET)", false, function()
+            E.Config.AutoWealthClock = true
+            E.Config.AutoHoneystorm = true
+            E.Config.AutoBugRun = true
+            E.Config.BugRunIntervalMin = 10
+            E.Config.KillWerewolf = true
+            E.Config.KillSpider = true
+            E.Config.KillMantis = true
+            E.Config.KillScorpion = true
+            E.Config.KillRhino = true
+            E.Config.KillLadybug = true
+            E.Config.KillCocoCrab = true
+            E.Config.LootAfterBugRun = true
+            E.Config.AutoSprouts = true
+            E.Config.LootAfterSprout = true
+            E.Config.AutoPuffshrooms = true
+            E.Config.LootAfterPuffshroom = true
+            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
+            E.Config.AutoLoot = true
+            E.Config.PrioritizeRareTokens = true
+            E.Config.CollectLeaves = true
+            E.Config.CollectSparkles = true
+            E.Config.CollectFireflies = true
+            E.Config.AutoOptimalSpeed = true
+            E.Config.DirectLowFly = true
+            E.SaveConfig(); refreshAllControls()
+            E.Notify("🎫 Пресет МАКСИМУМ ТИКЕТОВ активирован!")
+        end)
 
         AddSection(p, "Основной фарм", "Двухрежимный полёт + чистый Auto-Dig без захвата мыши")
         local _, syncAutoDig
@@ -4224,6 +4411,25 @@ do (function()
         end
         onTheme(function(nt) timersCard.BackgroundColor3 = nt.Card; tStroke.Color = nt.Stroke end)
 
+        AddSection(p, "🍄 Охота на грибы и спрауты (Puffshroom Meta AI)", "Приоритет редких и высоких Lvl грибов + турбо-сбор лута")
+        AddToggle(p, "Авто-грибы (Puffshrooms)", "Качает грибы до макс. Lvl + ставит спринклер", "AutoPuffshrooms")
+        AddDropdown(p, "Приоритет грибов", { "Редкость + Макс. Lvl", "Только Редкие+", "Ближайший" },
+            function() return E.Config.PuffshroomPriority end,
+            function(v) E.Config.PuffshroomPriority = v end
+        )
+        AddToggle(p, "Лутать ВЕСЬ лут с грибов", "Перехватывает взрыв гриба через ChildRemoved и собирает 100% лута", "LootAfterPuffshroom")
+        AddToggle(p, "Авто-спрауты (Sprouts)", "Лопать спрауты ради тикетов и черники", "AutoSprouts")
+        AddToggle(p, "Лутать ВЕСЬ лут со спраутов", "Пылесосит все токены после взрыва спраута", "LootAfterSprout")
+        AddSlider(p, "Время сбора (Грибы / Спрауты / Плантеры)", "EventLootSec", 3, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
+        AddSlider(p, "Радиус пылесоса лута (все события)", "EventLootRadius", 20, 95, 2, function(v) return tostring(math.floor(v)) .. " st" end)
+
+        AddSection(p, "🦀 Coconut Crab (Бой в небе — 0 урона)", "Зависает над полем пока пчёлы бьют краба, затем собирает весь лут")
+        AddToggle(p, "Авто Coconut Crab (В небе)", "Автоматически убивает Coconut Crab когда таймер READY", "KillCocoCrab")
+        AddSlider(p, "Высота над Coconut Crab", "CrabSkyHeight", 18, 34, 1, function(v) return tostring(math.floor(v)) .. " st" end)
+        AddButton(p, "🦀 УБИТЬ COCONUT CRAB СЕЙЧАС (В НЕБЕ)", true, function()
+            E.Farm.RunCoconutCrab(true)
+        end)
+
         AddSection(p, "Умный Auto Bug Run и ожидание убийства", "Дожидается всех мобов на поле и пылесосит 100% дропа")
         AddToggle(p, "Умный Auto Bug Run", "Летит ТОЛЬКО к выбранным READY мобам", "AutoBugRun")
         AddSlider(p, "Интервал Bug Run (мин)", "BugRunIntervalMin", 5, 60, 1, function(v) return tostring(math.floor(v)) .. " мин" end)
@@ -4255,18 +4461,6 @@ do (function()
         AddToggle(p, "Убивать Mondo Chick (Mountain Top)", "Босс — жирный дроп", "KillMondo")
         AddToggle(p, "Охота на Vicious Bee", "Авто-атака Vicious Bee ради стингеров", "AutoVicious")
         AddToggle(p, "Лутать стингеры с Vicious", "Пылесосит дроп после победы над Vicious", "LootAfterVicious")
-
-        AddSection(p, "Охота на грибы и спрауты (Puffshroom Meta AI)")
-        AddToggle(p, "Авто-грибы (Puffshrooms)", "Качает грибы до макс. Lvl + ставит спринклер", "AutoPuffshrooms")
-        AddDropdown(p, "Приоритет грибов", { "Редкость + Макс. Lvl", "Только Редкие+", "Ближайший" },
-            function() return E.Config.PuffshroomPriority end,
-            function(v) E.Config.PuffshroomPriority = v end
-        )
-        AddToggle(p, "Лутать ВЕСЬ лут с грибов", "Перехватывает взрыв гриба через ChildRemoved и собирает 100% лута", "LootAfterPuffshroom")
-        AddToggle(p, "Авто-спрауты (Sprouts)", "Лопать спрауты ради тикетов и черники", "AutoSprouts")
-        AddToggle(p, "Лутать ВЕСЬ лут со спраутов", "Пылесосит все токены после взрыва спраута", "LootAfterSprout")
-        AddSlider(p, "Время сбора (Грибы / Спрауты / Плантеры)", "EventLootSec", 3, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
-        AddSlider(p, "Радиус пылесоса лута (все события)", "EventLootRadius", 20, 95, 2, function(v) return tostring(math.floor(v)) .. " st" end)
 
         AddSection(p, "Полевой лут (во время фарма)")
         AddToggle(p, "Авто-лут на поле", "Главный переключатель сбора лута", "AutoLoot")
