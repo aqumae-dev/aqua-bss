@@ -958,6 +958,17 @@ local function IsInField(pos, field, margin)
     return math.abs(rel.X) <= hx and math.abs(rel.Z) <= hz and math.abs(rel.Y) <= 32
 end
 
+local function GetFieldContaining(pos, expand)
+    expand = expand or 10
+    for _, f in ipairs(FIELDS) do
+        local realF = GetFieldByName(f.name)
+        if IsInField(pos, realF, -expand) then
+            return realF
+        end
+    end
+    return nil
+end
+
 function Farm.GetHive()
     local hives = Resolver.Get("Honeycombs")
     if not hives then return nil end
@@ -1274,7 +1285,7 @@ function Farm.RunBugRun(manual)
     return true
 end
 
--- 9-Slot Planter Engine
+-- 9-Slot Planter Engine (с полной автопроверкой: стоит ли плантер, собран ли, нет ли дублей!)
 local function GetMyActivePlanters()
     local list = {}
     local folder = Resolver.Get("Planters")
@@ -1288,11 +1299,49 @@ local function GetMyActivePlanters()
             local pctVal = pl:FindFirstChild("Growth") or pl:FindFirstChild("Progress") or pl:FindFirstChild("Percent")
             local pct = (pctVal and tonumber(pctVal.Value)) or nil
             if pct and pct <= 1.01 then pct = pct * 100 end
+            -- Если ValueBase нет, читаем проценты прямо с BillboardGui плантера ("58%" / "Ready")
+            if not pct then
+                for _, d in ipairs(pl:GetDescendants()) do
+                    if d:IsA("TextLabel") and type(d.Text) == "string" then
+                        local num = string.match(d.Text, "(%d+)%%")
+                        if num then pct = tonumber(num); break end
+                        if string.find(string.lower(d.Text), "ready", 1, true) then pct = 100; break end
+                    end
+                end
+            end
             local idVal = pl:FindFirstChild("PlanterId") or pl:FindFirstChild("Id")
-            table.insert(list, { model = pl, name = pl.Name, pos = pp and pp.Position, pct = pct, id = idVal and idVal.Value })
+            local fld = pp and GetFieldContaining(pp.Position, 16) or nil
+            table.insert(list, {
+                model = pl, name = pl.Name, pos = pp and pp.Position,
+                pct = pct, id = idVal and idVal.Value, fieldName = fld and fld.name or nil,
+            })
         end
     end
     return list
+end
+
+local function isPlanterAlreadyActive(activeList, planterName, fieldName)
+    local lowPl = string.lower(tostring(planterName or "")):gsub(" planter", "")
+    for _, ap in ipairs(activeList) do
+        -- Проверка 1: на этом поле уже стоит плантер (BSS разрешает только 1 плантер на поле!)
+        if fieldName and ap.fieldName and ap.fieldName == fieldName then
+            return true, "field_occupied"
+        end
+        -- Проверка 2: этот тип плантера уже где-то стоит
+        if lowPl ~= "" and string.find(string.lower(tostring(ap.name or "")), lowPl, 1, true) then
+            return true, "type_active"
+        end
+    end
+    return false, nil
+end
+
+local function verifyPlanterOnField(fld, prevCount)
+    local cur = GetMyActivePlanters()
+    if #cur > prevCount then return true end
+    for _, ap in ipairs(cur) do
+        if ap.pos and IsInField(ap.pos, fld, -14) then return true end
+    end
+    return false
 end
 
 function Farm.RunPlanterCycle(forceHarvest)
@@ -1301,6 +1350,9 @@ function Farm.RunPlanterCycle(forceHarvest)
     local mode = App.Config.PlanterHarvestMode or "100% Full"
     local timerSec = math.clamp(tonumber(App.Config.PlanterTimerMin) or 60, 10, 240) * 60
 
+    local didMove = false
+
+    -- 1. АВТОСБОР + АВТОПРОВЕРКА ЧТО ПЛАНТЕР РЕАЛЬНО СОБРАН
     for _, p in ipairs(active) do
         local ready = forceHarvest
         if not ready then
@@ -1311,43 +1363,97 @@ function Farm.RunPlanterCycle(forceHarvest)
             end
         end
         if ready and p.pos then
+            didMove = true
             Farm.State = "Planter"
-            Mover.SkyDropTo(p.pos, true); task.wait(0.25)
-            if p.id then Remotes.Fire("PlanterModelCollect", 0.5, "PlHarv_" .. tostring(p.id), p.id)
-            else Remotes.Fire("PlanterModelCollect", 0.5, "PlHarv_Name", p.name) end
-            Farm.Stats.PlantersHarvested = Farm.Stats.PlantersHarvested + 1
-            task.wait(0.5)
-            if App.Config.PlanterLootSweep then SweepLootAround(p.pos, App.Config.EventLootSec, App.Config.EventLootRadius) end
-            Farm.PlanterPlacedAt[p.name] = nil
+            if Mover.SkyDropTo(p.pos, true) then
+                local harvested = false
+                for attempt = 1, 3 do
+                    if not App.Alive() then break end
+                    Mover.WalkTo(p.pos, 1.8, 5.0, true)
+                    Mover.StopWalk()
+                    task.wait(0.18)
+                    if p.id then Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_" .. tostring(p.id), p.id) end
+                    Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_Name_" .. tostring(attempt), p.name)
+                    task.wait(0.65)
+                    if not p.model or not p.model.Parent then
+                        harvested = true
+                        break
+                    end
+                end
+                if harvested then
+                    Farm.Stats.PlantersHarvested = Farm.Stats.PlantersHarvested + 1
+                    Farm.PlanterPlacedAt[p.name] = nil
+                    App.Notify("✓ Собран плантер: " .. tostring(p.name))
+                    if App.Config.PlanterLootSweep then
+                        SweepLootAround(p.pos, App.Config.EventLootSec, App.Config.EventLootRadius, 2.8)
+                    end
+                end
+            end
         end
     end
 
+    -- 2. АВТОПОСАДКА + АВТОПРОВЕРКА ПОСТАВЛЕН ЛИ ПЛАНТЕР (до 3 попыток на слот!)
     active = GetMyActivePlanters()
-    if #active >= 3 then return end
+    if #active >= 3 then return didMove end
     local enabledSlots = {}
     for i = 1, 9 do
         local s = App.Config.PlanterSlots[i]
         if s and s.enabled then table.insert(enabledSlots, s) end
     end
-    if #enabledSlots == 0 then return end
+    if #enabledSlots == 0 then return didMove end
 
-    local toPlant = math.min(3 - #active, #enabledSlots)
-    for _ = 1, toPlant do
+    local tried = 0
+    while App.Alive() and #active < 3 and tried < #enabledSlots do
+        tried = tried + 1
         Farm.PlanterCursor = (Farm.PlanterCursor % #enabledSlots) + 1
         local slot = enabledSlots[Farm.PlanterCursor]
-        local fld = GetFieldByName(slot.field)
-        Farm.State = "Planter"
-        if Mover.SkyDropTo(fld.cf.Position, true) then
-            task.wait(0.30)
-            local itemName = slot.planter
-            if not string.find(itemName, "Planter", 1, true) then itemName = itemName .. " Planter" end
-            if Remotes.Fire("PlayerActivesCommand", 0.8, "Plant_" .. slot.planter, { Name = itemName }) then
-                Farm.PlanterPlacedAt[itemName] = os.clock()
-                App.Notify("Planted " .. slot.planter .. " @ " .. slot.field)
-                task.wait(0.45)
+        local already = isPlanterAlreadyActive(active, slot.planter, slot.field)
+        if not already then
+            didMove = true
+            local fld = GetFieldByName(slot.field)
+            Farm.State = "Planter"
+            if Mover.SkyDropTo(fld.cf.Position, true) then
+                local itemName = slot.planter
+                if not string.find(itemName, "Planter", 1, true) then itemName = itemName .. " Planter" end
+                local prevCount = #active
+                local placedOk = false
+
+                for attempt = 1, 3 do
+                    if not App.Alive() then break end
+                    local _, hrp, hum = Mover.GetChar()
+                    if not hrp or not hum or hum.Health <= 0 then break end
+                    -- На 2–3 попытке отходим на чистую точку поля (4–8 стадов)
+                    if attempt > 1 then
+                        local off = Vector3.new((attempt - 2) * 7 - 3, 0, (attempt % 2 == 0) and 6 or -6)
+                        Mover.WalkTo(fld.cf.Position + off, 1.8, 3.5, true)
+                    end
+                    Mover.StopWalk()
+                    local gWait = os.clock() + 1.0
+                    while App.Alive() and os.clock() < gWait do
+                        if hum.FloorMaterial ~= Enum.Material.Air and hrp.AssemblyLinearVelocity.Magnitude < 2.5 then break end
+                        task.wait(0.05)
+                    end
+                    task.wait(0.12)
+                    Remotes.Fire("PlayerActivesCommand", 0.35, "Plant_" .. slot.planter .. "_" .. tostring(attempt), { Name = itemName })
+                    task.wait(0.75)
+                    -- РЕАЛЬНАЯ АВТОПРОВЕРКА: появился ли плантер на поле?
+                    if verifyPlanterOnField(fld, prevCount) then
+                        placedOk = true
+                        break
+                    end
+                end
+
+                if placedOk then
+                    Farm.PlanterPlacedAt[itemName] = os.clock()
+                    App.Notify("✓ Поставлен и проверен: " .. slot.planter .. " @ " .. slot.field)
+                else
+                    App.Notify("⚠ Не удалось поставить " .. slot.planter .. " (нет в инвентаре или КД)")
+                end
+                active = GetMyActivePlanters()
             end
         end
     end
+    return didMove
 end
 
 function Farm.ConvertInField(force)
@@ -1505,17 +1611,6 @@ local function PickLootTarget(field)
     return best
 end
 
-local function GetFieldContaining(pos, expand)
-    expand = expand or 10
-    for _, f in ipairs(FIELDS) do
-        local realF = GetFieldByName(f.name)
-        if IsInField(pos, realF, -expand) then
-            return realF
-        end
-    end
-    return nil
-end
-
 local function FindEventTarget()
     local _, hrp = Mover.GetChar()
     local myPos = hrp and hrp.Position or Vector3.zero
@@ -1618,21 +1713,23 @@ function Farm.Step()
 
     if App.Config.AutoClaimHive and not Farm.GetHive() then Farm.ClaimFreeHive() end
 
-    -- 9-слотовая ротация плантеров раз в 45 сек
+    -- 9-слотовая ротация плантеров раз в 45 сек (не сбрасывает фарм если все 3 уже стоят!)
     if App.Config.AutoPlanters and (os.clock() - Farm.LastPlanterCycle) >= 45 then
         Farm.LastPlanterCycle = os.clock()
-        Farm.RunPlanterCycle(false)
-        Farm.State = "GoField"
-        return
+        if Farm.RunPlanterCycle(false) then
+            Farm.State = "GoField"
+            return
+        end
     end
 
-    -- Auto Bug Run (тикеты + черника) по таймеру
+    -- Auto Bug Run (тикеты + черника) по таймеру (не сбрасывает фарм если READY мобов нет!)
     local bugIv = math.clamp(tonumber(App.Config.BugRunIntervalMin) or 20, 5, 60) * 60
     if App.Config.AutoBugRun and (os.clock() - Farm.LastBugRun) >= bugIv then
         Farm.LastBugRun = os.clock()
-        Farm.RunBugRun()
-        Farm.State = "GoField"
-        return
+        if Farm.RunBugRun() then
+            Farm.State = "GoField"
+            return
+        end
     end
 
     -- Глобальные события (Vicious / Puffshroom / Sprout) + ПОЛНЫЙ СБОР ЛУТА после взрыва!
@@ -1878,20 +1975,24 @@ function Farm.Step()
 end
 
 local function fmtShort(n)
+    n = tonumber(n) or 0
+    if n ~= n or n == math.huge or n == -math.huge then n = 0 end
     if n >= 1e12 then return string.format("%.2fT", n / 1e12)
     elseif n >= 1e9 then return string.format("%.2fB", n / 1e9)
     elseif n >= 1e6 then return string.format("%.2fM", n / 1e6)
     elseif n >= 1e3 then return string.format("%.1fK", n / 1e3) end
-    return tostring(math.floor(n))
+    return tostring(math.floor(math.max(0, n)))
 end
 
 local function fmtClock(sec)
-    sec = math.max(0, math.floor(sec))
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
     return string.format("%02d:%02d:%02d", math.floor(sec / 3600), math.floor((sec % 3600) / 60), sec % 60)
 end
 
 local function fmtComma(n)
-    local s = tostring(math.floor(math.max(0, n)))
+    n = tonumber(n) or 0
+    if n ~= n or n == math.huge or n == -math.huge then n = 0 end
+    local s = string.format("%.0f", math.max(0, math.floor(n)))
     local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
     return (out:gsub("^,", ""))
 end
@@ -1974,7 +2075,9 @@ local function buildStatChartUrl(perSecNow, polPctNow)
     }
     local okJ, json = pcall(function() return HttpService:JSONEncode(chartCfg) end)
     if not okJ or type(json) ~= "string" then return nil end
-    return "https://quickchart.io/chart?w=820&h=320&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
+    local fullUrl = "https://quickchart.io/chart?w=760&h=300&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
+    if #fullUrl > 1950 then return nil end
+    return fullUrl
 end
 
 -- Чтение живых нектаров, баффов и шаров прямо из UI/Workspace BSS (безопасно через pcall)
@@ -1985,23 +2088,28 @@ local function ReadLiveBuffsInfo()
     pcall(function()
         local sg = PlayerGui:FindFirstChild("ScreenGui")
         if not sg then return end
+        local nCount = 0
         for _, d in ipairs(sg:GetDescendants()) do
-            if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" and d.Text ~= "" then
+            if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" and d.Text ~= "" and #d.Text <= 24 then
                 local parName = d.Parent and string.lower(d.Parent.Name) or ""
                 local txt = d.Text:gsub("%s+", " ")
                 if string.find(parName, "blessing", 1, true) and string.find(txt, "x%d+") then
                     blessing = string.match(txt, "x%d+") or blessing
                 elseif string.find(parName, "wealth", 1, true) and string.find(txt, "x%d+") then
                     wealth = string.match(txt, "x%d+") or wealth
-                elseif string.find(parName, "nectar", 1, true) then
+                elseif nCount < 5 and string.find(parName, "nectar", 1, true)
+                    and (string.find(txt, "%d+:%d+") or string.find(txt, "%d+%%")) then
                     local nm = d.Parent.Name:gsub("Nectar", ""):gsub("Tile", ""):gsub("Buff", ""):gsub("^%s+", ""):gsub("%s+$", "")
-                    if nm ~= "" and not nectars[nm] then nectars[nm] = txt end
+                    if nm ~= "" and #nm <= 20 and not nectars[nm] then
+                        nectars[nm] = txt
+                        nCount = nCount + 1
+                    end
                 end
             end
         end
     end)
     local nList = {}
-    for k, v in pairs(nectars) do table.insert(nList, "💧 " .. k .. ": " .. v) end
+    for k, v in pairs(nectars) do table.insert(nList, k .. ": " .. v) end
     table.sort(nList)
     return (#nList > 0 and table.concat(nList, "\n") or "Нет активных"), blessing, wealth
 end
@@ -2084,7 +2192,9 @@ local function buildActivityPieUrl(gPct, cPct, oPct)
     }
     local okJ, json = pcall(function() return HttpService:JSONEncode(pieCfg) end)
     if not okJ or type(json) ~= "string" then return nil end
-    return "https://quickchart.io/chart?w=560&h=230&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
+    local fullUrl = "https://quickchart.io/chart?w=520&h=220&bkg=%2316181d&c=" .. HttpService:UrlEncode(json)
+    if #fullUrl > 1950 then return nil end
+    return fullUrl
 end
 
 local function SendWebhook(title)
@@ -2159,28 +2269,43 @@ local function SendWebhook(title)
     local chartUrl = buildStatChartUrl(perSec, pct)
     local pieUrl = buildActivityPieUrl(gPct, cPct, oPct)
 
+    local function clipStr(s, maxLen, fallback)
+        local out = tostring(s or "")
+        out = out:gsub("[%z\1-\8\11\12\14-\31]", "")
+        out = out:gsub("^%s+", ""):gsub("%s+$", "")
+        if out == "" then return fallback or "-" end
+        if #out > maxLen then out = string.sub(out, 1, maxLen) end
+        return out
+    end
+
+    local validAvatar = (type(avatarUrl) == "string" and string.find(avatarUrl, "^https://")) and avatarUrl or nil
+    local safeNectar = clipStr(nectarText, 400, "Нет активных")
+    local safePl = clipStr(plText, 400, "Нет активных")
+    local safeBal = clipStr(balPollen, 60, "0")
+    local safeItems = clipStr(itemsBlock, 1000, "```\nCollecting...\n```")
+    local safeStatMon = clipStr(statMonitorBlock, 1000, "```\nSession active\n```")
+
     -- EMBED 1: 1-в-1 Atlas BSS "Honey Update - aqumae dlc" (2x3 + Items: + Honey/Pollen строка!)
     local embedAtlas = {
         author = {
-            name = title or ("Honey Update - aqumae dlc (" .. LocalPlayer.Name .. ")"),
-            icon_url = (avatarUrl ~= "" and avatarUrl) or nil,
+            name = clipStr(title or ("Honey Update - aqumae dlc (" .. LocalPlayer.Name .. ")"), 240, "Honey Update"),
+            icon_url = validAvatar,
         },
         color = 1448476,
-        thumbnail = (avatarUrl ~= "" and { url = avatarUrl }) or nil,
+        thumbnail = validAvatar and { url = validAvatar } or nil,
         fields = {
             { name = "Honey Per Hour:", value = "**" .. fmtShort(perHr) .. "**", inline = true },
             { name = "Session Honey:", value = "**" .. fmtShort(gained) .. "**", inline = true },
             { name = "Uptime:", value = "**" .. fmtClock(elapsed) .. "**", inline = true },
-            { name = "Nectars:", value = nectarText, inline = true },
-            { name = "Planters:", value = plText, inline = true },
-            { name = "Balloon:", value = "Pollen: **" .. balPollen .. "**\nBlessing: **" .. blessingStr .. "**", inline = true },
-            { name = "Items:", value = itemsBlock, inline = false },
+            { name = "Nectars:", value = safeNectar, inline = true },
+            { name = "Planters:", value = safePl, inline = true },
+            { name = "Balloon:", value = "Pollen: **" .. safeBal .. "**\nBlessing: **" .. clipStr(blessingStr, 16, "x0") .. "**", inline = true },
+            { name = "Items:", value = safeItems, inline = false },
         },
         footer = {
-            text = string.format("Honey: %s (+%s/sec)   |   Pollen: %s/%s (+%s/sec)",
-                fmtComma(honey), fmtComma(perSec), fmtComma(pol), fmtComma(cap), fmtComma(pps)),
+            text = clipStr(string.format("Honey: %s (+%s/sec) | Pollen: %s/%s (+%s/sec)",
+                fmtComma(honey), fmtComma(perSec), fmtComma(pol), fmtComma(cap), fmtComma(pps)), 1800, "aqumae dlc"),
         },
-        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
     }
 
     local embeds = { embedAtlas }
@@ -2188,48 +2313,71 @@ local function SendWebhook(title)
     -- EMBED 2: 1-в-1 Natro StatMonitor Dark Graph (HONEY/SEC + BACKPACK %)
     if chartUrl then
         table.insert(embeds, {
-            title = "📊 StatMonitor — HONEY/SEC & BACKPACK %",
+            title = "StatMonitor - HONEY/SEC & BACKPACK %",
             color = 1448476,
             image = { url = chartUrl },
-            footer = { text = string.format("Field: %s • Current Honey: %s • Bag: %d%%", tostring(App.Config.SelectedField), fmtShort(honey), pct) },
+            footer = { text = clipStr(string.format("Field: %s • Current Honey: %s • Bag: %d%%", tostring(App.Config.SelectedField), fmtShort(honey), pct), 1000, "StatMonitor") },
         })
     end
 
     -- EMBED 3: 1-в-1 Natro StatMonitor Activity Doughnut + Full Stats & Mob Timers
     if pieUrl then
         table.insert(embeds, {
-            title = "🍩 StatMonitor — ACTIVITY, PLANTERS & MOB TIMERS",
+            title = "StatMonitor - ACTIVITY, PLANTERS & MOB TIMERS",
             color = 2106154,
             fields = {
-                { name = "Session & Timers:", value = statMonitorBlock, inline = false },
+                { name = "Session & Timers:", value = safeStatMon, inline = false },
             },
             image = { url = pieUrl },
-            footer = { text = string.format("aqumae dlc v7.0 • %s • Uptime %s", LocalPlayer.Name, fmtClock(elapsed)) },
+            footer = { text = clipStr(string.format("aqumae dlc v7.0 • %s • Uptime %s", LocalPlayer.Name, fmtClock(elapsed)), 1000, "aqumae dlc") },
         })
     end
 
-    local body = HttpService:JSONEncode({
-        username = "aqumae dlc",
-        avatar_url = (avatarUrl ~= "" and avatarUrl) or nil,
-        embeds = embeds,
-    })
+    local function postPayload(embList)
+        local okEnc, body = pcall(function()
+            return HttpService:JSONEncode({
+                username = "aqumae dlc",
+                avatar_url = validAvatar,
+                embeds = embList,
+            })
+        end)
+        if not okEnc or type(body) ~= "string" then
+            return false, nil, "JSONEncode error"
+        end
+        local okReq, res = pcall(function()
+            return req({
+                Url = url,
+                Method = "POST",
+                Headers = { ["Content-Type"] = "application/json" },
+                Body = body,
+            })
+        end)
+        if not okReq then
+            return false, nil, tostring(res)
+        end
+        return true, res, nil
+    end
 
-    local ok, res = pcall(function()
-        return req({
-            Url = url,
-            Method = "POST",
-            Headers = { ["Content-Type"] = "application/json" },
-            Body = body,
-        })
-    end)
+    local ok, res, errStr = postPayload(embeds)
     if not ok then
-        return false, "Ошибка запроса"
+        warn("[aqumae Webhook] Request error:", errStr)
+        return false, "Ошибка запроса: " .. string.sub(tostring(errStr), 1, 45)
     end
     if type(res) == "table" and res.StatusCode then
         if res.StatusCode >= 200 and res.StatusCode < 300 then
             return true, "Webhook OK (" .. tostring(res.StatusCode) .. ")"
         end
-        return false, "Discord HTTP " .. tostring(res.StatusCode)
+        if res.StatusCode == 400 and #embeds > 1 then
+            warn("[aqumae Webhook] HTTP 400 on full embeds:", res.Body)
+            local ok2, res2 = postPayload({ embedAtlas })
+            if ok2 and type(res2) == "table" and res2.StatusCode and res2.StatusCode >= 200 and res2.StatusCode < 300 then
+                return true, "Webhook OK (без графика)"
+            end
+            res = res2 or res
+        end
+        local bodySnippet = type(res.Body) == "string" and string.sub(res.Body, 1, 60) or ""
+        warn("[aqumae Webhook] Discord HTTP", res.StatusCode, res.Body)
+        return false, "HTTP " .. tostring(res.StatusCode) .. (bodySnippet ~= "" and (": " .. bodySnippet) or "")
     end
     return true, "Webhook отправлен!"
 end
@@ -2263,7 +2411,7 @@ App.Janitor:Spawn(function()
                 hph = hps * 3600,
                 pct = math.floor(math.clamp(curPol / cap, 0, 1) * 100),
             })
-            if #Farm.Stats.History > 32 then
+            if #Farm.Stats.History > 16 then
                 table.remove(Farm.Stats.History, 1)
             end
         end
@@ -3689,6 +3837,9 @@ local function AddTextInput(page, title, placeholder, cfgKey, onCommit)
     mk("UICorner", { CornerRadius = UDim.new(0, 7) }, box)
     mk("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9) }, box)
 
+    box:GetPropertyChangedSignal("Text"):Connect(function()
+        App.Config[cfgKey] = tostring(box.Text or "")
+    end)
     box.FocusLost:Connect(function()
         App.Config[cfgKey] = tostring(box.Text or "")
         App.SaveConfig()
@@ -4327,6 +4478,11 @@ local function ApplyCustomBg()
     if cStr and rStr then
         App.Config.SpriteCols = math.clamp(tonumber(cStr) or 1, 1, 16)
         App.Config.SpriteRows = math.clamp(tonumber(rStr) or 1, 1, 16)
+    elseif string.find(src, "^https?://") then
+        App.Config.SpriteCols = 1
+        App.Config.SpriteRows = 1
+        CustomBgImage.ImageRectSize = Vector2.new(0, 0)
+        CustomBgImage.ImageRectOffset = Vector2.new(0, 0)
     end
     CustomBgImage.Image = img
     CustomBgImage.Visible = true
