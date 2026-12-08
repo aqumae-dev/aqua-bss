@@ -29,7 +29,7 @@ S.LocalPlayer = S.Players.LocalPlayer
 S.PlayerGui = S.LocalPlayer:WaitForChild("PlayerGui")
 
 local E = {
-    Version = "v8.0",
+    Version = "v9.0",
     ConfigFile = "aqumae_dlc_v7_config.json",
     StartTime = os.clock(),
     StartHoney = nil,
@@ -249,6 +249,7 @@ do (function()
     E.DefaultConfig = {
         AutoFarm = false,
         SelectedField = "Pine Tree Forest",
+        FarmPattern = "Saturator X-Snake (Pro)",
         AutoDig = false,
         DigInterval = 0.08,
         VirtualMouseDig = false,
@@ -292,6 +293,16 @@ do (function()
         KillMondo = false,
         KillCocoCrab = false,
         CrabSkyHeight = 24,
+        AutoWealthClockRun = true,
+        KillTunnelBear = true,
+        KillKingBeetle = true,
+        GiftedViciousCD = false,
+        WealthClockCDMin = 60,
+        TunnelBearCDHrs = 48,
+        KingBeetleCDHrs = 24,
+        LastWealthClockAt = 0,
+        LastTunnelBearAt = 0,
+        LastKingBeetleAt = 0,
         MobKillWaitSec = 15,
         MobLootWaitSec = 9,
 
@@ -357,8 +368,10 @@ do (function()
         WebhookUrl = "",
         WebhookIntervalMin = 30,
 
-        BgTheme = "OceanFrost",
-        LiveBgPreset = "OceanBiolum",
+        BgTheme = "ObsidianCoral",
+        LiveBgPreset = "MinimalGlass",
+        NowPlayingTrack = "Скорая помощь",
+        NowPlayingArtist = "вышел покурить",
         CustomBgSource = "",
         SpriteCols = 1,
         SpriteRows = 1,
@@ -755,23 +768,44 @@ do (function()
         return flyOk == true
     end
 
-    function Mover.WalkTo(pos, timeout, arriveDist, force)
+    function Mover.WalkTo(pos, timeout, arriveDist, force, interruptFn)
         if not E.Alive() or (not force and not E.Config.AutoFarm) or typeof(pos) ~= "Vector3" then return false end
         local _, hrp, hum = Mover.GetChar()
         if not hrp or not hum or hum.Health <= 0 then return false end
 
         timeout = tonumber(timeout) or 3.0
         arriveDist = tonumber(arriveDist) or 4.5
-        local t0, lastMoveCall, lastProgress, lastPos = os.clock(), -1e9, os.clock(), hrp.Position
+        local t0, lastMoveCall, lastProgress, lastPos, lastInt = os.clock(), -1e9, os.clock(), hrp.Position, os.clock()
 
         while E.Alive() and (force or E.Config.AutoFarm) do
             if not hrp.Parent or not hum.Parent or hum.Health <= 0 then return false end
-            local flatDist = Vector2.new(hrp.Position.X - pos.X, hrp.Position.Z - pos.Z).Magnitude
-            if flatDist <= arriveDist and math.abs(hrp.Position.Y - pos.Y) <= 12 then return true end
+            local dx, dz = pos.X - hrp.Position.X, pos.Z - hrp.Position.Z
+            local flatDist = math.sqrt(dx * dx + dz * dz)
+            if flatDist <= arriveDist and math.abs(hrp.Position.Y - pos.Y) <= 12 then
+                pcall(function() hum:Move(Vector3.zero, false) end)
+                return true
+            end
             local now = os.clock()
-            if (now - t0) >= timeout then return false end
+            if (now - t0) >= timeout then
+                pcall(function() hum:Move(Vector3.zero, false) end)
+                return false
+            end
+            if interruptFn and (now - lastInt) >= 0.14 then
+                lastInt = now
+                if interruptFn() then
+                    pcall(function() hum:Move(Vector3.zero, false) end)
+                    return false
+                end
+            end
 
-            if (now - lastMoveCall) >= 0.16 then
+            if flatDist <= 16 and flatDist > 0.05 then
+                -- Прямой вектор без дуги разворота (0 кружения вокруг точки на любой скорости)
+                local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
+                pcall(function()
+                    if hum.Sit then hum.Sit = false end
+                    hum:Move(dir, false)
+                end)
+            elseif (now - lastMoveCall) >= 0.08 then
                 lastMoveCall = now
                 pcall(function() if hum.Sit then hum.Sit = false end; hum:MoveTo(pos) end)
             end
@@ -782,8 +816,85 @@ do (function()
             end
             S.RunService.Heartbeat:Wait()
         end
+        pcall(function() hum:Move(Vector3.zero, false) end)
         if not E.Config.AutoFarm then Mover.StopWalk() end
         return false
+    end
+
+    -- Сверхточный сборщик токенов/пузырей: прямой вектор hum:Move + анти-кружение + мгновенный выход при сборе
+    function Mover.CollectTarget(part, timeout, force)
+        if not E.Alive() or (not force and not E.Config.AutoFarm) or not part or not part.Parent then return false end
+        local _, hrp, hum = Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+
+        timeout = tonumber(timeout) or 1.8
+        local t0, lastProgress, lastPos = os.clock(), os.clock(), hrp.Position
+        local atCenterSince = nil
+        local fti = (type(firetouchinterest) == "function") and firetouchinterest or nil
+        local lastFti = 0
+        local isCollectible = (part.Parent and part.Parent.Name == "Collectibles")
+
+        local function isGone()
+            if not part or not part.Parent then return true end
+            if isCollectible and part:IsA("BasePart") and part.Transparency >= 0.72 then return true end
+            return false
+        end
+
+        while E.Alive() and (force or E.Config.AutoFarm) do
+            if not hrp.Parent or not hum.Parent or hum.Health <= 0 then return false end
+            if isGone() then
+                pcall(function() hum:Move(Vector3.zero, false) end)
+                return true
+            end
+            local now = os.clock()
+            if (now - t0) >= timeout then break end
+
+            local pos = part.Position
+            local dx, dz = pos.X - hrp.Position.X, pos.Z - hrp.Position.Z
+            local flatDist = math.sqrt(dx * dx + dz * dz)
+
+            if fti and isCollectible and flatDist <= 9 and (now - lastFti) >= 0.08 then
+                lastFti = now
+                pcall(function() fti(hrp, part, 0); fti(hrp, part, 1) end)
+            end
+
+            if flatDist <= 1.6 then
+                pcall(function() hum:Move(Vector3.zero, false) end)
+                if not atCenterSince then atCenterSince = now end
+                if isGone() then return true end
+                if (now - atCenterSince) >= 0.14 then
+                    -- Для Particles (пузырей/марков) касание центра уже засчитано
+                    return (not isCollectible) or isGone()
+                end
+            elseif flatDist > 0.05 then
+                atCenterSince = nil
+                local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
+                pcall(function()
+                    if hum.Sit then hum.Sit = false end
+                    hum:Move(dir, false)
+                end)
+                -- Гасим лишний боковой занос на высокой скорости, чтобы не кружить вокруг токена
+                if flatDist <= 7 then
+                    local vel = hrp.AssemblyLinearVelocity
+                    local flatVel = Vector3.new(vel.X, 0, vel.Z)
+                    local spd = flatVel.Magnitude
+                    if spd > 18 and flatVel.Unit:Dot(dir) < 0.78 then
+                        pcall(function()
+                            hrp.AssemblyLinearVelocity = Vector3.new(dir.X * math.min(spd, 34), vel.Y, dir.Z * math.min(spd, 34))
+                        end)
+                    end
+                end
+            end
+
+            if (hrp.Position - lastPos).Magnitude >= 1.0 then
+                lastPos = hrp.Position; lastProgress = now
+            elseif (now - lastProgress) >= 0.45 then
+                lastProgress = now; pcall(function() hum.Jump = true end)
+            end
+            S.RunService.Heartbeat:Wait()
+        end
+        pcall(function() hum:Move(Vector3.zero, false) end)
+        return isGone()
     end
 
     -- Покадровый Щит Физики: WalkSpeed Lock + Anti-Fling + Anti-Void + MobDodge
@@ -1691,34 +1802,354 @@ do (function()
         return true
     end
 
-    -- Self-Verifying 9-Slot Planter Engine
+    -- =========================================================================
+    -- PERSISTENT COOLDOWNS + WEALTH CLOCK + TUNNEL BEAR + KING BEETLE
+    -- =========================================================================
+    function Farm.FmtCD(sec)
+        sec = math.max(0, math.floor(tonumber(sec) or 0))
+        if sec <= 0 then return "ГОТОВ" end
+        local h = math.floor(sec / 3600)
+        local m = math.floor((sec % 3600) / 60)
+        local s = sec % 60
+        return string.format("%02d:%02d:%02d", h, m, s)
+    end
+
+    function Farm.GetBossCDLeft(kind)
+        local now = os.time()
+        local gvMult = E.Config.GiftedViciousCD and 0.85 or 1.0
+        local cdSec, lastAt = 0, 0
+        if kind == "WealthClock" then
+            cdSec = math.clamp(tonumber(E.Config.WealthClockCDMin) or 60, 55, 180) * 60
+            lastAt = tonumber(E.Config.LastWealthClockAt) or 0
+        elseif kind == "TunnelBear" then
+            cdSec = math.clamp(tonumber(E.Config.TunnelBearCDHrs) or 48, 24, 48) * 3600 * gvMult
+            lastAt = tonumber(E.Config.LastTunnelBearAt) or 0
+        elseif kind == "KingBeetle" then
+            cdSec = math.clamp(tonumber(E.Config.KingBeetleCDHrs) or 24, 12, 24) * 3600 * gvMult
+            lastAt = tonumber(E.Config.LastKingBeetleAt) or 0
+        end
+        if lastAt <= 0 then return 0 end
+        return math.max(0, math.floor((lastAt + cdSec) - now))
+    end
+
+    local function findBossByName(needle)
+        local mf = E.Resolver.Get("Monsters")
+        if not mf then return nil, nil end
+        local lowNeedle = string.lower(needle)
+        for _, m in ipairs(mf:GetChildren()) do
+            if string.find(string.lower(m.Name), lowNeedle, 1, true) then
+                local pp = (m:IsA("BasePart") and m)
+                    or m:FindFirstChild("HumanoidRootPart")
+                    or (m:IsA("Model") and m.PrimaryPart)
+                    or m:FindFirstChildWhichIsA("BasePart", true)
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if pp and pp.Parent and (not h or h.Health > 0) then
+                    return m, pp.Position
+                end
+            end
+        end
+        return nil, nil
+    end
+
+    -- 1) WEALTH CLOCK (60 мин КД + E + авто-лут тикетов)
+    function Farm.RunWealthClock(manual)
+        if not manual and not E.Config.AutoWealthClockRun then return false end
+        if not manual and Farm.GetBossCDLeft("WealthClock") > 0 then return false end
+
+        local _, hrp, hum = E.Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+
+        local clockPos = Vector3.new(330, 50, 190)
+        local toys = E.Resolver.Get("Toys")
+        if toys then
+            local wc = toys:FindFirstChild("Wealth Clock")
+            if wc then
+                local pp = (wc:IsA("BasePart") and wc) or wc:FindFirstChildWhichIsA("BasePart", true)
+                if pp and pp.Parent then clockPos = pp.Position + Vector3.new(0, 2, -4) end
+            end
+        end
+
+        Farm.State = "WEALTH CLOCK"
+        E.Notify("⏰ Лечу к Wealth Clock (тикет-часы)...")
+        local okFly = E.Mover.SkyDropTo(clockPos, true)
+        if not okFly then return false end
+
+        local _, cHrp, cHum = E.Mover.GetChar()
+        if not cHrp or not cHum or cHum.Health <= 0 then return false end
+        E.Mover.WalkTo(clockPos, 3.0, 4.5, true)
+        E.Mover.StopWalk()
+        task.wait(0.25)
+
+        -- Активация: Remote + физическое нажатие клавиши E
+        E.Remotes.Fire("ToyEvent", 1.0, "Toy_WC_Direct", "Wealth Clock")
+        if S.VirtualInputManager then
+            for _ = 1, 2 do
+                pcall(function()
+                    S.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                    task.wait(0.08)
+                    S.VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                end)
+                task.wait(0.30)
+            end
+        end
+
+        Farm.SweepLootAround(clockPos, 3.5, 22, 0.8)
+        E.Config.LastWealthClockAt = os.time()
+        E.SaveConfig()
+        E.Notify("⏰ Wealth Clock собран! Следующий через " .. tostring(E.Config.WealthClockCDMin) .. " мин")
+        return true
+    end
+
+    -- 2) TUNNEL BEAR (48ч / 40ч 48м с Gifted Vicious + безопасный проход по туннелю + авто-лут)
+    function Farm.RunTunnelBear(manual)
+        if not manual and not E.Config.KillTunnelBear then return false end
+        if not manual and Farm.GetBossCDLeft("TunnelBear") > 0 then return false end
+
+        local _, hrp, hum = E.Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+
+        Farm.State = "TUNNEL BEAR"
+        E.Notify("🐻 Лечу к Tunnel Bear (за Instant Converter)...")
+
+        local entrancePos = Vector3.new(278, 7, -46)
+        local tunnelStart = Vector3.new(313, 7, -46)
+        local tunnelWaypoints = {
+            Vector3.new(332, 7, -46),
+            Vector3.new(360, 7, -46),
+            Vector3.new(392, 7, -46),
+            Vector3.new(425, 7, -46),
+            Vector3.new(455, 7, -46),
+            Vector3.new(415, 7, -46),
+            Vector3.new(365, 7, -46),
+            Vector3.new(325, 7, -46),
+        }
+
+        if not E.Mover.SkyDropTo(entrancePos, true) then return false end
+        if not E.Mover.WalkTo(tunnelStart, 5.0, 4.0, true) then return false end
+
+        local startT = os.clock()
+        local maxFight = 75
+        local sawBoss, noBossSince = false, nil
+        local lastBossPos = tunnelStart
+        local wpIdx = 1
+        local died = false
+
+        while E.Alive() and (manual or E.Config.AutoFarm) and (os.clock() - startT) < maxFight do
+            local _, cHrp, cHum = E.Mover.GetChar()
+            if not cHrp or not cHum or cHum.Health <= 0 then died = true; break end
+
+            local boss, bPos = findBossByName("Tunnel Bear")
+            if boss and bPos then
+                sawBoss = true
+                noBossSince = nil
+                lastBossPos = bPos
+                -- Держим безопасную дистанцию ~28-34 стада вдоль туннеля, пока пчёлы убивают медведя
+                local targetX = math.clamp(bPos.X + 30, 315, 458)
+                if math.abs(cHrp.Position.X - bPos.X) < 20 then
+                    pcall(function() cHum.Jump = true end)
+                end
+                E.Mover.WalkTo(Vector3.new(targetX, 7, -46), 0.75, 4.0, true)
+            else
+                if sawBoss then
+                    if not noBossSince then noBossSince = os.clock()
+                    elseif (os.clock() - noBossSince) >= 1.2 then break end
+                elseif (os.clock() - startT) >= 10.0 and not isMobKeyStillReady("Tunnel Bear") then
+                    E.Notify("🐻 Tunnel Bear ещё на КД — возвращаюсь к фарму")
+                    return false
+                else
+                    local wp = tunnelWaypoints[((wpIdx - 1) % #tunnelWaypoints) + 1]
+                    wpIdx = wpIdx + 1
+                    E.Mover.WalkTo(wp, 1.4, 4.5, true)
+                end
+            end
+            task.wait(0.06)
+        end
+
+        if died then
+            E.Notify("🐻 Смерть на Tunnel Bear — возвращаюсь к улью/фарму")
+            return false
+        end
+
+        if sawBoss then
+            Farm.State = "LOOT TUNNEL"
+            E.Notify("🐻 Tunnel Bear убит! Пылесошу ВЕСЬ дроп в туннеле!")
+            task.wait(0.55)
+            Farm.SweepLootAround(lastBossPos, 11, 56, 2.0)
+            E.Config.LastTunnelBearAt = os.time()
+            E.SaveConfig()
+            return true
+        end
+        return false
+    end
+
+    -- 3) KING BEETLE (24ч / 20ч 24м с Gifted Vicious + кайтинг по комнате + полный лут комнаты)
+    function Farm.RunKingBeetle(manual)
+        if not manual and not E.Config.KillKingBeetle then return false end
+        if not manual and Farm.GetBossCDLeft("KingBeetle") > 0 then return false end
+
+        local _, hrp, hum = E.Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+
+        Farm.State = "KING BEETLE"
+        E.Notify("🪲 Лечу в логово King Beetle (возле Blue Flower)...")
+
+        local lairEntrance = Vector3.new(188, 4, 173)
+        local lairCenter = Vector3.new(218, 4, 140)
+
+        if not E.Mover.SkyDropTo(lairEntrance, true) then return false end
+        if not E.Mover.WalkTo(lairCenter, 5.5, 5.0, true) then return false end
+
+        local startT = os.clock()
+        local maxFight = 75
+        local sawBoss, noBossSince = false, nil
+        local lastBossPos = lairCenter
+        local orbitIdx = 0
+        local died = false
+
+        while E.Alive() and (manual or E.Config.AutoFarm) and (os.clock() - startT) < maxFight do
+            local _, cHrp, cHum = E.Mover.GetChar()
+            if not cHrp or not cHum or cHum.Health <= 0 then died = true; break end
+
+            local boss, bPos = findBossByName("King Beetle")
+            if boss and bPos then
+                sawBoss = true
+                noBossSince = nil
+                lastBossPos = bPos
+                orbitIdx = orbitIdx + 1
+                local away = Vector3.new(cHrp.Position.X - bPos.X, 0, cHrp.Position.Z - bPos.Z)
+                local kitePos
+                if away.Magnitude > 0.5 and away.Magnitude < 20 then
+                    local dir = away.Unit
+                    local side = Vector3.new(-dir.Z, 0, dir.X) * ((orbitIdx % 2 == 0) and 9 or -9)
+                    kitePos = lairCenter + Vector3.new(
+                        math.clamp((cHrp.Position.X + dir.X * 16 + side.X) - lairCenter.X, -20, 20),
+                        0,
+                        math.clamp((cHrp.Position.Z + dir.Z * 16 + side.Z) - lairCenter.Z, -20, 20)
+                    )
+                    pcall(function() cHum.Jump = true end)
+                else
+                    local ang = orbitIdx * 1.05
+                    kitePos = lairCenter + Vector3.new(math.cos(ang) * 18, 0, math.sin(ang) * 18)
+                end
+                E.Mover.WalkTo(kitePos, 0.70, 4.5, true)
+            else
+                if sawBoss then
+                    if not noBossSince then noBossSince = os.clock()
+                    elseif (os.clock() - noBossSince) >= 1.2 then break end
+                elseif (os.clock() - startT) >= 9.0 and not isMobKeyStillReady("King Beetle") then
+                    E.Notify("🪲 King Beetle ещё на КД — возвращаюсь к фарму")
+                    return false
+                else
+                    orbitIdx = orbitIdx + 1
+                    local ang = orbitIdx * 1.15
+                    E.Mover.WalkTo(lairCenter + Vector3.new(math.cos(ang) * 14, 0, math.sin(ang) * 14), 0.75, 4.5, true)
+                end
+            end
+            task.wait(0.06)
+        end
+
+        if died then
+            E.Notify("🪲 Смерть на King Beetle — возвращаюсь к улью/фарму")
+            return false
+        end
+
+        if sawBoss then
+            Farm.State = "LOOT BEETLE"
+            E.Notify("🪲 King Beetle убит! Пылесошу ВЕСЬ дроп по комнате!")
+            task.wait(0.60)
+            Farm.SweepLootAround(lairCenter, 12, 48, 2.2)
+            E.Config.LastKingBeetleAt = os.time()
+            E.SaveConfig()
+            return true
+        end
+        return false
+    end
+
+    -- Запуск Wealth Clock / King Beetle / Tunnel Bear СТРОГО между циклами!
+    function Farm.RunBetweenCycleTasks()
+        if not E.Alive() or not E.Config.AutoFarm then return false end
+        if Farm.ActiveEvent or Farm.PendingLoot then return false end
+        local ran = false
+        if E.Config.AutoWealthClockRun and Farm.GetBossCDLeft("WealthClock") <= 0 then
+            E.Guard.Call("WealthClock", Farm.RunWealthClock, false)
+            ran = true
+        end
+        if E.Alive() and E.Config.AutoFarm and E.Config.KillKingBeetle and Farm.GetBossCDLeft("KingBeetle") <= 0 then
+            E.Guard.Call("KingBeetle", Farm.RunKingBeetle, false)
+            ran = true
+        end
+        if E.Alive() and E.Config.AutoFarm and E.Config.KillTunnelBear and Farm.GetBossCDLeft("TunnelBear") <= 0 then
+            E.Guard.Call("TunnelBear", Farm.RunTunnelBear, false)
+            ran = true
+        end
+        return ran
+    end
+
+    -- Self-Verifying 9-Slot Planter Engine v2 (читает тип, % и ID из ValueBase, Attributes, BillboardGui + сбор через Remote и клавишу E)
+    local function detectPlanterTypeName(pl)
+        local raw = tostring(pl:GetAttribute("PlanterType") or pl:GetAttribute("Type") or pl:GetAttribute("Name") or "")
+        if raw == "" then
+            local tv = pl:FindFirstChild("PlanterType") or pl:FindFirstChild("Type")
+            if tv and tv.Value ~= nil then raw = tostring(tv.Value) end
+        end
+        if raw == "" then raw = tostring(pl.Name or "") end
+        for _, pt in ipairs(E.PLANTER_TYPES) do
+            if string.find(string.lower(raw), string.lower(pt), 1, true) then
+                return pt .. " Planter"
+            end
+        end
+        for _, d in ipairs(pl:GetDescendants()) do
+            if d:IsA("TextLabel") and type(d.Text) == "string" then
+                local low = string.lower(d.Text)
+                for _, pt in ipairs(E.PLANTER_TYPES) do
+                    if string.find(low, string.lower(pt), 1, true) then
+                        return pt .. " Planter"
+                    end
+                end
+            end
+        end
+        return raw ~= "" and raw or "Planter"
+    end
+
     function Farm.GetActivePlanters()
         local list = {}
         local folder = E.Resolver.Get("Planters")
         if not folder then return list end
         for _, pl in ipairs(folder:GetChildren()) do
             local owner = pl:FindFirstChild("Owner") or pl:FindFirstChild("Player")
-            local isMine = (owner and (owner.Value == S.LocalPlayer or tostring(owner.Value) == S.LocalPlayer.Name))
-            if not owner and string.find(pl.Name, S.LocalPlayer.Name, 1, true) then isMine = true end
-            if isMine or (not owner and pl:IsA("Model")) then
-                local pp = pl.PrimaryPart or pl:FindFirstChildWhichIsA("BasePart", true)
+            local attrOwner = pl:GetAttribute("Owner") or pl:GetAttribute("Player") or pl:GetAttribute("UserId")
+            local isMine = false
+            if owner then
+                isMine = (owner.Value == S.LocalPlayer or tostring(owner.Value) == S.LocalPlayer.Name or tonumber(owner.Value) == S.LocalPlayer.UserId)
+            elseif attrOwner ~= nil then
+                isMine = (tostring(attrOwner) == S.LocalPlayer.Name or tonumber(attrOwner) == S.LocalPlayer.UserId)
+            elseif string.find(pl.Name, S.LocalPlayer.Name, 1, true) or pl.Name == "PlanterBulb" or pl:FindFirstChild("Gui", true) then
+                -- В BSS PlanterBulb / Gui внутри модели принадлежат локальному игроку
+                isMine = true
+            end
+            if isMine then
+                local pp = (pl:IsA("BasePart") and pl) or pl.PrimaryPart or pl:FindFirstChildWhichIsA("BasePart", true)
                 local pctVal = pl:FindFirstChild("Growth") or pl:FindFirstChild("Progress") or pl:FindFirstChild("Percent")
-                local pct = (pctVal and tonumber(pctVal.Value)) or nil
+                local pct = tonumber(pl:GetAttribute("Growth") or pl:GetAttribute("Progress") or pl:GetAttribute("Percent"))
+                    or (pctVal and tonumber(pctVal.Value)) or nil
                 if pct and pct <= 1.01 then pct = pct * 100 end
                 if not pct then
                     for _, d in ipairs(pl:GetDescendants()) do
                         if d:IsA("TextLabel") and type(d.Text) == "string" then
-                            local num = string.match(d.Text, "(%d+)%%")
+                            local num = string.match(d.Text, "(%d+%.?%d*)%%")
                             if num then pct = tonumber(num); break end
-                            if string.find(string.lower(d.Text), "ready", 1, true) then pct = 100; break end
+                            local low = string.lower(d.Text)
+                            if string.find(low, "ready", 1, true) or string.find(low, "harvest", 1, true) then pct = 100; break end
                         end
                     end
                 end
-                local idVal = pl:FindFirstChild("PlanterId") or pl:FindFirstChild("Id")
-                local fld = pp and E.GetFieldContaining(pp.Position, 16) or nil
+                local idVal = pl:FindFirstChild("ActorID") or pl:FindFirstChild("PlanterId") or pl:FindFirstChild("Id")
+                local pid = pl:GetAttribute("ActorID") or pl:GetAttribute("PlanterId") or pl:GetAttribute("Id") or (idVal and idVal.Value)
+                local fld = pp and E.GetFieldContaining(pp.Position, 18) or nil
+                local niceName = detectPlanterTypeName(pl)
                 table.insert(list, {
-                    model = pl, name = pl.Name, pos = pp and pp.Position,
-                    pct = pct, id = idVal and idVal.Value, fieldName = fld and fld.name or nil,
+                    model = pl, name = niceName, rawName = pl.Name, pos = pp and pp.Position,
+                    pct = pct, id = pid, fieldName = fld and fld.name or nil,
                 })
             end
         end
@@ -1766,11 +2197,21 @@ do (function()
                     local harvested = false
                     for attempt = 1, 3 do
                         if not E.Alive() then break end
-                        E.Mover.WalkTo(p.pos, 1.8, 5.0, true)
+                        E.Mover.WalkTo(p.pos, 2.0, 4.0, true)
                         E.Mover.StopWalk()
-                        task.wait(0.18)
-                        if p.id then E.Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_" .. tostring(p.id), p.id) end
-                        E.Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_Name_" .. tostring(attempt), p.name)
+                        task.wait(0.20)
+                        if p.id then
+                            E.Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_" .. tostring(p.id), tonumber(p.id) or p.id)
+                        end
+                        E.Remotes.Fire("PlanterModelCollect", 0.35, "PlHarv_Name_" .. tostring(attempt), p.rawName or p.name)
+                        -- Физическая клавиша E (работает для ЛЮБОГО созревшего плантера в BSS, даже поставленного вручную!)
+                        if S.VirtualInputManager then
+                            pcall(function()
+                                S.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                                task.wait(0.08)
+                                S.VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                            end)
+                        end
                         task.wait(0.65)
                         if not p.model or not p.model.Parent then harvested = true; break end
                     end
@@ -1850,6 +2291,27 @@ end)() end
 do (function()
     local Farm = E.Farm
 
+    local SATURATOR_XSNAKE = {
+        Vector2.new(0, 0),
+        Vector2.new(12, 12), Vector2.new(-12, 12), Vector2.new(0, 0),
+        Vector2.new(12, -12), Vector2.new(-12, -12), Vector2.new(0, 0),
+        Vector2.new(15, 0), Vector2.new(8, 13), Vector2.new(-8, 13),
+        Vector2.new(-15, 0), Vector2.new(-8, -13), Vector2.new(8, -13),
+    }
+
+    local CORNER_XSNAKE = {
+        Vector2.new(0, 0), Vector2.new(0.68, 0.68), Vector2.new(-0.68, 0.68), Vector2.new(0, 0),
+        Vector2.new(-0.68, -0.68), Vector2.new(0.68, -0.68), Vector2.new(0, 0),
+        Vector2.new(0.72, 0), Vector2.new(0.35, 0.68), Vector2.new(-0.35, 0.68),
+        Vector2.new(-0.72, 0), Vector2.new(-0.35, -0.68), Vector2.new(0.35, -0.68),
+    }
+
+    local KETTLE_BLUE = {
+        Vector2.new(0, 0), Vector2.new(10, 0), Vector2.new(10, 14), Vector2.new(0, 14),
+        Vector2.new(-10, 14), Vector2.new(-10, 0), Vector2.new(-10, -14), Vector2.new(0, -14),
+        Vector2.new(10, -14), Vector2.new(0, 0),
+    }
+
     local CENTER_SNAKE = {
         Vector2.new(0, 0), Vector2.new(0.42, 0), Vector2.new(0.42, 0.42), Vector2.new(0, 0.42),
         Vector2.new(-0.42, 0.42), Vector2.new(-0.42, 0), Vector2.new(-0.42, -0.42), Vector2.new(0, -0.42),
@@ -1857,6 +2319,17 @@ do (function()
         Vector2.new(-0.25, 0.70), Vector2.new(-0.70, 0.25), Vector2.new(-0.70, -0.25), Vector2.new(-0.25, -0.70),
         Vector2.new(0.25, -0.70),
     }
+
+    local function getMySprinklerAnchor(field)
+        local _, positions = E.Sprinkler.CountMyActiveOnField(field)
+        if positions and #positions > 0 then
+            local sum = Vector3.zero
+            for _, p in ipairs(positions) do sum = sum + p end
+            local avg = sum / #positions
+            return Vector3.new(avg.X, field.cf.Position.Y, avg.Z)
+        end
+        return nil
+    end
 
     function Farm.ConvertInField(force)
         local pol0, cap = Farm.GetStats()
@@ -1941,27 +2414,35 @@ do (function()
     end
 
     local function nextPatternPos(field)
+        local pat = tostring(E.Config.FarmPattern or "Saturator X-Snake (Pro)")
         local cloudPos = findFieldCloudPos(field)
-        if cloudPos then
-            local a = Farm.StepIdx * 0.85
-            Farm.StepIdx = Farm.StepIdx + 1
-            local cand = cloudPos + Vector3.new(math.cos(a) * 8, 0, math.sin(a) * 8)
-            return E.IsInField(cand, field, 2) and cand or cloudPos
-        end
         local balPos = findFieldBalloonPos(field)
-        if balPos then
-            local a = Farm.StepIdx * 0.75
-            Farm.StepIdx = Farm.StepIdx + 1
-            local cand = balPos + Vector3.new(math.cos(a) * 10, 0, math.sin(a) * 10)
-            return E.IsInField(cand, field, 2) and cand or balPos
+        local spPos = getMySprinklerAnchor(field)
+        local anchor = cloudPos or balPos or spPos or field.cf.Position
+        local cand
+
+        if pat == "Saturator X-Snake (Pro)" then
+            Farm.StepIdx = (Farm.StepIdx % #SATURATOR_XSNAKE) + 1
+            local pt = SATURATOR_XSNAKE[Farm.StepIdx]
+            cand = Vector3.new(anchor.X + pt.X, field.cf.Position.Y, anchor.Z + pt.Y)
+        elseif pat == "Pine Tree Kettle (Blue)" then
+            Farm.StepIdx = (Farm.StepIdx % #KETTLE_BLUE) + 1
+            local pt = KETTLE_BLUE[Farm.StepIdx]
+            cand = Vector3.new(anchor.X + pt.X, field.cf.Position.Y, anchor.Z + pt.Y)
+        elseif pat == "Corner X-Snake (Natro)" then
+            Farm.StepIdx = (Farm.StepIdx % #CORNER_XSNAKE) + 1
+            local pt = CORNER_XSNAKE[Farm.StepIdx]
+            local hx = math.max(10, field.size.X * 0.38)
+            local hz = math.max(10, field.size.Z * 0.38)
+            cand = (field.cf * CFrame.new(pt.X * hx, 0, pt.Y * hz)).Position
+        else
+            Farm.StepIdx = (Farm.StepIdx % #CENTER_SNAKE) + 1
+            local pt = CENTER_SNAKE[Farm.StepIdx]
+            local hx = math.max(10, field.size.X * 0.36)
+            local hz = math.max(10, field.size.Z * 0.36)
+            cand = (field.cf * CFrame.new(pt.X * hx, 0, pt.Y * hz)).Position
         end
-        Farm.StepIdx = (Farm.StepIdx % #CENTER_SNAKE) + 1
-        local pt = CENTER_SNAKE[Farm.StepIdx]
-        local hx = math.max(10, field.size.X * 0.36)
-        local hz = math.max(10, field.size.Z * 0.36)
-        local jx = E.Config.Humanizer and ((math.random() - 0.5) * 3) or 0
-        local jz = E.Config.Humanizer and ((math.random() - 0.5) * 3) or 0
-        return (field.cf * CFrame.new(pt.X * hx + jx, 0, pt.Y * hz + jz)).Position
+        return E.Sprinkler.ClampToField(cand, field, 5.5)
     end
 
     local function pickLootTarget(field)
@@ -1986,7 +2467,7 @@ do (function()
             if col then
                 local tokList = {}
                 for _, p in ipairs(col:GetChildren()) do
-                    if eligible(p, -10) and p.Transparency < 0.50 then
+                    if eligible(p, -10) and p.Transparency < 0.72 and math.abs(p.Position.Y - field.cf.Position.Y) <= 10 then
                         local d = (p.Position - hrp.Position).Magnitude
                         if d <= maxR then
                             local dec = p:FindFirstChildWhichIsA("Decal")
@@ -2385,8 +2866,7 @@ do (function()
                         end
                     end
                     if nearTok then
-                        E.Mover.WalkTo(nearTok.Position, 1.1, 1.6, false)
-                        if not nearTok.Parent or nearTok.Transparency >= 0.92 then
+                        if E.Mover.CollectTarget(nearTok, 1.2, false) then
                             Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1
                         end
                     else
@@ -2404,6 +2884,14 @@ do (function()
 
         elseif Farm.State == "GoField" then
             if pct >= thresh then Farm.State = "Convert"; return end
+            if pct < 35 and (os.clock() - (Farm.LastBetweenCycleAt or 0)) >= 30 then
+                Farm.LastBetweenCycleAt = os.clock()
+                if Farm.RunBetweenCycleTasks() then
+                    E.Mover.Release()
+                    Farm.State = "GoField"
+                    return
+                end
+            end
             if E.Config.AutoMaskSwap then E.EquipMask("Diamond Mask") end
             E.Collector.EnsureEquipped()
             local f = Farm.GetField()
@@ -2482,16 +2970,18 @@ do (function()
 
             local target = pickLootTarget(f)
             if target then
-                local ok = E.Mover.WalkTo(target.Position, 2.2, 2.4)
-                if ok and (not target.Parent or target.Transparency >= 0.50) then
+                local collected = E.Mover.CollectTarget(target, 1.8, false)
+                if collected then
                     Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1
-                elseif not ok or target.Parent then
+                elseif target.Parent then
                     local tries = (Farm.TokenTries[target] or 0) + 1
                     Farm.TokenTries[target] = tries
-                    if tries >= 2 then Farm.TokenBlack[target] = os.clock() + 5; Farm.TokenTries[target] = nil end
+                    if tries >= 2 then Farm.TokenBlack[target] = os.clock() + 4; Farm.TokenTries[target] = nil end
                 end
             else
-                E.Mover.WalkTo(nextPatternPos(f), 3.0, 5.8)
+                E.Mover.WalkTo(nextPatternPos(f), 2.4, 3.2, false, function()
+                    return pickLootTarget(f) ~= nil or findFallingCoconut(f) ~= nil
+                end)
             end
 
         elseif Farm.State == "Convert" then
@@ -2563,6 +3053,8 @@ do (function()
             end
             Farm.LastBalloonCheck = os.clock()
             if E.Config.AutoMaskSwap then E.EquipMask("Diamond Mask") end
+            -- Между циклами (после конвертации) проверяем Wealth Clock, King Beetle и Tunnel Bear
+            Farm.RunBetweenCycleTasks()
             Farm.State = "GoField"
         end
     end
@@ -3047,6 +3539,13 @@ end)() end
 -- // =========================================================================
 do (function()
     local THEMES = {
+        ObsidianCoral = {
+            Bg = Color3.fromRGB(14, 14, 16), Side = Color3.fromRGB(11, 11, 13),
+            Card = Color3.fromRGB(20, 20, 23), CardHover = Color3.fromRGB(28, 24, 26),
+            Stroke = Color3.fromRGB(52, 46, 50), Accent = Color3.fromRGB(240, 128, 116),
+            Accent2 = Color3.fromRGB(255, 166, 148), Text = Color3.fromRGB(242, 242, 246),
+            Muted = Color3.fromRGB(138, 138, 148), Blob1 = Color3.fromRGB(240, 118, 108), Blob2 = Color3.fromRGB(185, 86, 98),
+        },
         OceanFrost = {
             Bg = Color3.fromRGB(10, 15, 28), Side = Color3.fromRGB(8, 12, 23),
             Card = Color3.fromRGB(16, 24, 42), CardHover = Color3.fromRGB(22, 33, 56),
@@ -3098,11 +3597,11 @@ do (function()
         },
     }
 
-    local THEME_ORDER = { "OceanFrost", "AuroraIce", "CyberViolet", "ObsidianGold", "RoseQuartz", "EmeraldNeon", "DeepOcean" }
-    local LIVE_BG_PRESETS = { "OceanBiolum", "AuroraWave", "CyberNeonRain", "SakuraBreeze", "SpiralGalaxy", "WinterSnow", "MinimalGlass" }
+    local THEME_ORDER = { "ObsidianCoral", "OceanFrost", "AuroraIce", "CyberViolet", "ObsidianGold", "RoseQuartz", "EmeraldNeon", "DeepOcean" }
+    local LIVE_BG_PRESETS = { "MinimalGlass", "OceanBiolum", "AuroraWave", "CyberNeonRain", "SakuraBreeze", "SpiralGalaxy", "WinterSnow" }
 
     local function getTheme()
-        return THEMES[E.Config.BgTheme] or THEMES.OceanFrost
+        return THEMES[E.Config.BgTheme] or THEMES.ObsidianCoral
     end
 
     local function mk(cls, props, parent)
@@ -3399,58 +3898,303 @@ do (function()
         ZIndex = 11,
     }, TopBar)
 
-    local TopLogo, TopLogoParts = createLogoMark(TopBar, 28, UDim2.fromOffset(14, 12))
+    local TopLogo, TopLogoParts = createLogoMark(TopBar, 28, UDim2.fromOffset(72, 13))
     TopLogo.ZIndex = 12
 
     local BrandTitle = mk("TextLabel", {
-        Size = UDim2.fromOffset(118, 22),
-        Position = UDim2.fromOffset(50, 8),
-        BackgroundTransparency = 1,
-        Text = "aqumae dlc",
-        Font = Enum.Font.GothamBold,
-        TextSize = 15,
-        TextColor3 = getTheme().Text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 12,
+        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
+        BackgroundTransparency = 1, Text = "aqumae dlc", Visible = false, ZIndex = 12,
     }, TopBar)
 
     local VersionPill = mk("TextLabel", {
-        Size = UDim2.fromOffset(38, 16),
-        Position = UDim2.fromOffset(148, 11),
-        BackgroundColor3 = getTheme().Accent,
-        BackgroundTransparency = 0.80,
-        Text = E.Version,
-        Font = Enum.Font.GothamBold,
-        TextSize = 10,
-        TextColor3 = getTheme().Accent,
-        ZIndex = 12,
+        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
+        BackgroundTransparency = 1, Text = E.Version, Visible = false, ZIndex = 12,
     }, TopBar)
-    mk("UICorner", { CornerRadius = UDim.new(0, 5) }, VersionPill)
-    local VersionStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1, Transparency = 0.50 }, VersionPill)
+    local VersionStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1, Transparency = 1 }, VersionPill)
 
     local BreadcrumbLbl = mk("TextLabel", {
-        Size = UDim2.fromOffset(170, 16),
-        Position = UDim2.fromOffset(50, 29),
-        BackgroundTransparency = 1,
-        Text = "/  ФАРМ  •  GUARD ON",
-        Font = Enum.Font.GothamMedium,
-        TextSize = 10,
-        TextColor3 = getTheme().Muted,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        ZIndex = 12,
+        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
+        BackgroundTransparency = 1, Text = "", Visible = false, ZIndex = 12,
     }, TopBar)
 
     local LivePill = mk("Frame", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -86, 0.5, 0),
-        Size = UDim2.fromOffset(312, 30),
-        BackgroundColor3 = getTheme().Card,
-        BackgroundTransparency = 0.22,
-        BorderSizePixel = 0,
+        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
+        BackgroundTransparency = 1, Visible = false, ZIndex = 12,
+    }, TopBar)
+    local LivePillStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1, Transparency = 1 }, LivePill)
+
+    -- Широкая чистая строка поиска (1-в-1 Nursultan TopBar)
+    local SearchBar = mk("TextBox", {
+        AnchorPoint = Vector2.new(0, 0.5),
+        Position = UDim2.new(0, SIDE_W + 16, 0.5, 0),
+        Size = UDim2.new(1, -(SIDE_W + 104), 0, 32),
+        BackgroundColor3 = Color3.fromRGB(18, 18, 21),
+        BackgroundTransparency = 0.08,
+        PlaceholderText = "🔍  Поиск",
+        PlaceholderColor3 = Color3.fromRGB(108, 108, 118),
+        Text = "",
+        Font = Enum.Font.GothamMedium,
+        TextSize = 12,
+        TextColor3 = getTheme().Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ClearTextOnFocus = false,
         ZIndex = 12,
     }, TopBar)
-    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, LivePill)
-    local LivePillStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1, Transparency = 0.65 }, LivePill)
+    mk("UICorner", { CornerRadius = UDim.new(0, 8) }, SearchBar)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10) }, SearchBar)
+    local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(36, 34, 38), Thickness = 1, Transparency = 0.30 }, SearchBar)
+
+    -- Плавающий Top-Left Watermark HUD (шрифт Montserrat + фирменный коралловый неон темы + бар пыльцы)
+    local WatermarkPill = mk("Frame", {
+        Position = UDim2.fromOffset(14, 10),
+        Size = UDim2.fromOffset(396, 30),
+        BackgroundColor3 = Color3.fromRGB(16, 13, 15),
+        BackgroundTransparency = 0.14,
+        BorderSizePixel = 0,
+        ZIndex = 50,
+    }, ScreenGui)
+    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, WatermarkPill)
+    local WmStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1.2, Transparency = 0.30 }, WatermarkPill)
+    local WmGrad = mk("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 178, 158)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(240, 120, 108)),
+        }),
+    }, WmStroke)
+    local WmAccent = mk("TextLabel", {
+        Size = UDim2.fromOffset(22, 30), Position = UDim2.fromOffset(9, 0),
+        BackgroundTransparency = 1, Text = "A", Font = Enum.Font.MontserratBold,
+        TextSize = 15, TextColor3 = getTheme().Accent, ZIndex = 51,
+    }, WatermarkPill)
+    local WmText = mk("TextLabel", {
+        Size = UDim2.new(1, -38, 1, 0), Position = UDim2.fromOffset(32, 0),
+        BackgroundTransparency = 1, Text = "aqumae  |  " .. S.LocalPlayer.Name .. "  |  144fps  |  00:00:00",
+        Font = Enum.Font.MontserratMedium, TextSize = 11, TextColor3 = Color3.fromRGB(246, 240, 240),
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
+    }, WatermarkPill)
+
+    local WatermarkSub = mk("Frame", {
+        Position = UDim2.fromOffset(14, 45),
+        Size = UDim2.fromOffset(268, 28),
+        BackgroundColor3 = Color3.fromRGB(16, 13, 15),
+        BackgroundTransparency = 0.18,
+        BorderSizePixel = 0,
+        ZIndex = 50,
+    }, ScreenGui)
+    mk("UICorner", { CornerRadius = UDim.new(0, 8) }, WatermarkSub)
+    local WmSubStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1, Transparency = 0.48 }, WatermarkSub)
+    local WmSubText = mk("TextLabel", {
+        Size = UDim2.new(1, -18, 0, 16), Position = UDim2.fromOffset(10, 2),
+        BackgroundTransparency = 1, Text = "IDLE  •  0% Pollen  •  0/h",
+        Font = Enum.Font.MontserratSemiBold, TextSize = 10, TextColor3 = Color3.fromRGB(255, 212, 200),
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
+    }, WatermarkSub)
+    local WmBarBg = mk("Frame", {
+        Size = UDim2.new(1, -20, 0, 4), Position = UDim2.fromOffset(10, 20),
+        BackgroundColor3 = Color3.fromRGB(46, 28, 30), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 51,
+    }, WatermarkSub)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, WmBarBg)
+    local WmBarFill = mk("Frame", {
+        Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = getTheme().Accent, BorderSizePixel = 0, ZIndex = 52,
+    }, WmBarBg)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, WmBarFill)
+
+    -- ТОП-ЦЕНТР DYNAMIC ISLAND: Аватарка-обложка + "Скорая помощь — вышел покурить" + 60 FPS эквалайзер!
+    local NowPlayPill = mk("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0),
+        Position = UDim2.new(0.5, 0, 0, -56),
+        Size = UDim2.fromOffset(292, 46),
+        BackgroundColor3 = Color3.fromRGB(16, 12, 14),
+        BackgroundTransparency = 0.10,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 50,
+    }, ScreenGui)
+    local NpScale = mk("UIScale", { Scale = 1 }, NowPlayPill)
+    mk("UICorner", { CornerRadius = UDim.new(0, 14) }, NowPlayPill)
+    local NpStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1.25, Transparency = 0.25 }, NowPlayPill)
+    mk("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 184, 164)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(240, 120, 108)),
+        }),
+    }, NpStroke)
+
+    -- Скруглённая аватарка-обложка трека слева (34x34)
+    local NpCoverWrap = mk("Frame", {
+        AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 6, 0.5, 0),
+        Size = UDim2.fromOffset(34, 34), BackgroundColor3 = Color3.fromRGB(32, 20, 22),
+        BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 51,
+    }, NowPlayPill)
+    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, NpCoverWrap)
+    mk("UIStroke", { Color = getTheme().Accent, Thickness = 1.1, Transparency = 0.25 }, NpCoverWrap)
+    local NpAvatar = mk("ImageLabel", {
+        Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        Image = "", ScaleType = Enum.ScaleType.Crop, ZIndex = 52,
+    }, NpCoverWrap)
+    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, NpAvatar)
+    task.spawn(function()
+        local ok, url = pcall(function()
+            return S.Players:GetUserThumbnailAsync(S.LocalPlayer.UserId, Enum.ThumbnailType.AvatarBust, Enum.ThumbnailSize.Size100x100)
+        end)
+        if ok and type(url) == "string" and url ~= "" and NpAvatar and NpAvatar.Parent then
+            NpAvatar.Image = url
+        end
+    end)
+
+    local NpTitle = mk("TextLabel", {
+        Size = UDim2.new(1, -96, 0, 16), Position = UDim2.fromOffset(48, 6),
+        BackgroundTransparency = 1, Text = tostring(E.Config.NowPlayingTrack or "Скорая помощь"),
+        Font = Enum.Font.MontserratBold, TextSize = 12, TextColor3 = Color3.fromRGB(250, 244, 244),
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
+    }, NowPlayPill)
+    local NpSub = mk("TextLabel", {
+        Size = UDim2.new(1, -96, 0, 13), Position = UDim2.fromOffset(48, 22),
+        BackgroundTransparency = 1, Text = tostring(E.Config.NowPlayingArtist or "вышел покурить"),
+        Font = Enum.Font.MontserratMedium, TextSize = 10, TextColor3 = Color3.fromRGB(240, 140, 128),
+        TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
+    }, NowPlayPill)
+
+    -- Тонкая полоска прогресса трека внизу капсулы
+    local NpProgBg = mk("Frame", {
+        Position = UDim2.new(0, 48, 1, -6), Size = UDim2.new(1, -96, 0, 2),
+        BackgroundColor3 = Color3.fromRGB(48, 28, 30), BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 51,
+    }, NowPlayPill)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, NpProgBg)
+    local NpProgFill = mk("Frame", {
+        Size = UDim2.new(0.35, 0, 1, 0), BackgroundColor3 = getTheme().Accent, BorderSizePixel = 0, ZIndex = 52,
+    }, NpProgBg)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, NpProgFill)
+
+    local NpEqBars = {}
+    for i = 1, 4 do
+        local bar = mk("Frame", {
+            AnchorPoint = Vector2.new(0, 1),
+            Position = UDim2.new(1, -36 + (i - 1) * 6, 0.5, 9),
+            Size = UDim2.fromOffset(3, 8),
+            BackgroundColor3 = getTheme().Accent,
+            BorderSizePixel = 0,
+            ZIndex = 52,
+        }, NowPlayPill)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
+        NpEqBars[i] = bar
+    end
+
+    local lastTrackName = ""
+    local function detectPlayingTrack()
+        local customT = tostring(E.Config.NowPlayingTrack or "")
+        if customT ~= "" then return customT end
+        local bestName, bestVol = nil, 0
+        local function scan(root)
+            if not root then return end
+            for _, d in ipairs(root:GetDescendants()) do
+                if d:IsA("Sound") and d.IsPlaying and d.Volume > bestVol and (d.TimeLength == 0 or d.TimeLength >= 8) then
+                    local nm = tostring(d.Name or "")
+                    if nm ~= "" and nm ~= "Sound" then bestVol = d.Volume; bestName = nm end
+                end
+            end
+        end
+        pcall(scan, game:GetService("SoundService"))
+        if not bestName then pcall(scan, workspace) end
+        return bestName or "Скорая помощь"
+    end
+
+    -- 60 FPS анимация эквалайзера и плавного прогресса трека
+    local npAnimT = 0
+    E.Janitor:Add(S.RunService.RenderStepped:Connect(function(dt)
+        if not E.Alive() or not NowPlayPill.Visible then return end
+        npAnimT = npAnimT + dt
+        NpProgFill.Size = UDim2.new((npAnimT * 0.015) % 1, 0, 1, 0)
+        for i, bar in ipairs(NpEqBars) do
+            local h = 5 + math.floor((math.sin(npAnimT * (5.6 + i * 1.5) + i * 1.3) * 0.5 + 0.5) * 14)
+            bar.Size = UDim2.fromOffset(3, h)
+        end
+    end))
+
+    -- ПРАВЫЙ ВЕРХНИЙ НЕОНОВЫЙ ARRAYLIST (Активные модули в фирменном кораллово-розовом неоне!)
+    local ArrayListWrap = mk("Frame", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -14, 0, 12),
+        Size = UDim2.fromOffset(230, 360),
+        BackgroundTransparency = 1,
+        ZIndex = 50,
+    }, ScreenGui)
+    mk("UIListLayout", {
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Padding = UDim.new(0, 3),
+    }, ArrayListWrap)
+
+    local ArrayListRows = {}
+    local function refreshArrayList()
+        local T = getTheme()
+        local active = {}
+        local function addMod(cond, name)
+            if cond then table.insert(active, name) end
+        end
+        addMod(E.Config.AutoFarm, "AutoFarm [" .. tostring(E.Config.SelectedField or "Pine") .. "]")
+        addMod(E.Config.AutoPuffshrooms, "PuffshroomMetaAI")
+        addMod(E.Config.AutoFarm, tostring(E.Config.FarmPattern or "Saturator X-Snake"))
+        addMod(E.Config.AutoLoot, "DirectTokenSnap")
+        addMod(E.Config.PopBubbles, "TadpoleBubbles")
+        addMod(E.Config.WaitHiveBalloon, "WaitHiveBalloon")
+        addMod(E.Config.AutoWealthClockRun, "WealthClock")
+        addMod(E.Config.KillTunnelBear, "TunnelBear")
+        addMod(E.Config.KillKingBeetle, "KingBeetle")
+        addMod(E.Config.KillCocoCrab, "CoconutCrabSky")
+        addMod(E.Config.AutoPlanters, "AutoPlanters [9]")
+        addMod(E.Config.AutoBugRun, "AutoBugRun")
+        addMod(E.Config.AutoSprouts, "AutoSprouts")
+        addMod(E.Config.AutoDig, "AutoDig")
+        table.insert(active, "SelfHealGuard")
+        table.sort(active, function(a, b) return #a > #b end)
+
+        for i = 1, math.max(#active, #ArrayListRows) do
+            local txt = active[i]
+            local row = ArrayListRows[i]
+            if txt then
+                if not row then
+                    local f = mk("Frame", {
+                        Size = UDim2.fromOffset(160, 21),
+                        BackgroundColor3 = Color3.fromRGB(18, 13, 15),
+                        BackgroundTransparency = 0.20,
+                        BorderSizePixel = 0,
+                        LayoutOrder = i,
+                        ZIndex = 51,
+                    }, ArrayListWrap)
+                    mk("UICorner", { CornerRadius = UDim.new(0, 5) }, f)
+                    local st = mk("UIStroke", { Color = T.Accent, Thickness = 1, Transparency = 0.48 }, f)
+                    local bar = mk("Frame", {
+                        AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -2, 0.5, 0),
+                        Size = UDim2.fromOffset(3, 13), BackgroundColor3 = T.Accent,
+                        BorderSizePixel = 0, ZIndex = 52,
+                    }, f)
+                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
+                    local lbl = mk("TextLabel", {
+                        Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(8, 0),
+                        BackgroundTransparency = 1, Text = txt, Font = Enum.Font.MontserratSemiBold,
+                        TextSize = 11, TextColor3 = Color3.fromRGB(255, 224, 214),
+                        TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 52,
+                    }, f)
+                    mk("UIGradient", {
+                        Color = ColorSequence.new({
+                            ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 240, 234)),
+                            ColorSequenceKeypoint.new(1, T.Accent),
+                        }),
+                    }, lbl)
+                    row = { frame = f, lbl = lbl, st = st, bar = bar }
+                    ArrayListRows[i] = row
+                end
+                row.lbl.Text = txt
+                row.st.Color = T.Accent
+                row.bar.BackgroundColor3 = T.Accent
+                row.frame.Size = UDim2.fromOffset(math.clamp(#txt * 7 + 24, 82, 224), 21)
+                row.frame.Visible = true
+            elseif row then
+                row.frame.Visible = false
+            end
+        end
+    end
 
     local StatusDot = mk("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
@@ -3510,14 +4254,32 @@ do (function()
     MinBtn.MouseEnter:Connect(function() tw(MinBtn, 0.14, { BackgroundTransparency = 0.02, TextColor3 = getTheme().Text }) end)
     MinBtn.MouseLeave:Connect(function() tw(MinBtn, 0.14, { BackgroundTransparency = 0.20, TextColor3 = getTheme().Muted }) end)
 
+    local winAnimating = false
+    local savedWinPos = MainWindow.Position
     local function toggleWindowVisible()
+        if winAnimating then return end
+        winAnimating = true
         if MainWindow.Visible then
-            tw(MainScale, 0.18, { Scale = 0.92 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-            task.delay(0.18, function() if E.Alive() then MainWindow.Visible = false end end)
+            savedWinPos = MainWindow.Position
+            local dropPos = UDim2.new(savedWinPos.X.Scale, savedWinPos.X.Offset, savedWinPos.Y.Scale, savedWinPos.Y.Offset + 22)
+            tw(MainScale, 0.20, { Scale = 0.89 }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            tw(MainWindow, 0.20, { Position = dropPos }, Enum.EasingStyle.Quint, Enum.EasingDirection.In)
+            task.delay(0.21, function()
+                if E.Alive() then
+                    MainWindow.Visible = false
+                    MainWindow.Position = savedWinPos
+                    E.UIInteracting = false
+                end
+                winAnimating = false
+            end)
         else
-            MainScale.Scale = 0.92
+            local basePos = savedWinPos or UDim2.fromScale(0.5, 0.5)
+            MainWindow.Position = UDim2.new(basePos.X.Scale, basePos.X.Offset, basePos.Y.Scale, basePos.Y.Offset + 24)
+            MainScale.Scale = 0.86
             MainWindow.Visible = true
-            tw(MainScale, 0.26, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            tw(MainScale, 0.34, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            tw(MainWindow, 0.32, { Position = basePos }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            task.delay(0.35, function() winAnimating = false end)
         end
     end
 
@@ -3582,13 +4344,26 @@ do (function()
     }, Sidebar)
 
     local ActiveNavBar = mk("Frame", {
-        Size = UDim2.fromOffset(3, 22),
+        Size = UDim2.fromOffset(2, 18),
         Position = UDim2.fromOffset(2, 7),
         BackgroundColor3 = getTheme().Accent,
         BorderSizePixel = 0,
+        Visible = false,
         ZIndex = 12,
     }, NavHolder)
     mk("UICorner", { CornerRadius = UDim.new(0, 2) }, ActiveNavBar)
+
+    -- Заголовки групп сайдбара (ФУНКЦИИ / УПРАВЛЕНИЕ — 1-в-1 Nursultan)
+    mk("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(10, 0),
+        BackgroundTransparency = 1, Text = "ФУНКЦИИ", Font = Enum.Font.GothamBold,
+        TextSize = 9, TextColor3 = Color3.fromRGB(92, 92, 102), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
+    }, NavHolder)
+    mk("TextLabel", {
+        Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(10, 212),
+        BackgroundTransparency = 1, Text = "УПРАВЛЕНИЕ", Font = Enum.Font.GothamBold,
+        TextSize = 9, TextColor3 = Color3.fromRGB(92, 92, 102), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
+    }, NavHolder)
 
     local SideFoot = mk("Frame", {
         AnchorPoint = Vector2.new(0.5, 1),
@@ -3735,18 +4510,21 @@ do (function()
             if nb then
                 local isAct = (meta.id == id)
                 if isAct then BreadcrumbLbl.Text = "/  " .. string.upper(meta.label) .. "  •  GUARD ON" end
-                tw(nb.btn, 0.18, { BackgroundTransparency = isAct and 0.16 or 1.0 })
-                tw(nb.lbl, 0.18, { TextColor3 = isAct and T.Text or T.Muted })
+                tw(nb.btn, 0.18, {
+                    BackgroundColor3 = isAct and Color3.fromRGB(30, 19, 20) or T.Card,
+                    BackgroundTransparency = isAct and 0.08 or 1.0,
+                })
+                tw(nb.st, 0.18, { Transparency = isAct and 0.35 or 1.0, Color = T.Accent })
+                tw(nb.lbl, 0.18, { TextColor3 = isAct and T.Accent or T.Muted })
                 tw(nb.ico, 0.18, { TextColor3 = isAct and T.Accent or T.Muted })
-                if isAct then tw(ActiveNavBar, 0.24, { Position = UDim2.fromOffset(2, (idx - 1) * 40 + 7) }) end
             end
         end
         for pid, pg in pairs(Pages) do
             if pid == id then
                 pg.Visible = true
                 if prev ~= id then
-                    pg.Position = UDim2.fromOffset(0, 12)
-                    tw(pg, 0.22, { Position = UDim2.fromOffset(0, 0) })
+                    pg.Position = UDim2.fromOffset(0, 16)
+                    tw(pg, 0.24, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
                 end
                 refreshPageCanvas(pg)
             else
@@ -3755,34 +4533,70 @@ do (function()
         end
     end
 
+    -- Живой фильтр по поисковой строке
+    local function applySearchFilter()
+        local q = string.lower(SearchBar.Text or "")
+        local pg = Pages[ActiveTabId]
+        if not pg then return end
+        for _, child in ipairs(pg:GetChildren()) do
+            if child:IsA("GuiObject") then
+                if q == "" then
+                    child.Visible = true
+                else
+                    local matched = false
+                    for _, d in ipairs(child:GetDescendants()) do
+                        if d:IsA("TextLabel") or d:IsA("TextButton") then
+                            if string.find(string.lower(tostring(d.Text or "")), q, 1, true) then
+                                matched = true; break
+                            end
+                        end
+                    end
+                    child.Visible = matched
+                end
+            end
+        end
+        refreshPageCanvas(pg)
+    end
+    SearchBar:GetPropertyChangedSignal("Text"):Connect(applySearchFilter)
+    SearchBar.Focused:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Accent, Transparency = 0.25 }) end)
+    SearchBar.FocusLost:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Stroke, Transparency = 0.58 }) end)
+    onTheme(function(nt)
+        SearchBar.BackgroundColor3 = nt.Card; SearchBar.TextColor3 = nt.Text; SearchBar.PlaceholderColor3 = nt.Muted
+        SearchStroke.Color = nt.Stroke
+        WatermarkPill.BackgroundColor3 = nt.Bg; WmStroke.Color = nt.Stroke; WmAccent.TextColor3 = nt.Accent; WmText.TextColor3 = nt.Text
+        WatermarkSub.BackgroundColor3 = nt.Bg; WmSubStroke.Color = nt.Stroke; WmSubText.TextColor3 = nt.Muted
+    end)
+
     for idx, meta in ipairs(TAB_META) do
         createPage(meta.id)
         local T = getTheme()
         local isAct = (meta.id == ActiveTabId)
+        local yOff = (idx <= 5) and (18 + (idx - 1) * 37) or (230 + (idx - 6) * 37)
         local btn = mk("TextButton", {
-            Size = UDim2.new(1, 0, 0, 36),
-            Position = UDim2.fromOffset(0, (idx - 1) * 40),
-            BackgroundColor3 = T.Card,
-            BackgroundTransparency = isAct and 0.16 or 1.0,
+            Size = UDim2.new(1, 0, 0, 34),
+            Position = UDim2.fromOffset(0, yOff),
+            BackgroundColor3 = isAct and Color3.fromRGB(30, 19, 20) or T.Card,
+            BackgroundTransparency = isAct and 0.08 or 1.0,
             Text = "",
             AutoButtonColor = false,
             ZIndex = 10,
         }, NavHolder)
-        mk("UICorner", { CornerRadius = UDim.new(0, 9) }, btn)
+        mk("UICorner", { CornerRadius = UDim.new(0, 8) }, btn)
+        local btnSt = mk("UIStroke", { Color = T.Accent, Thickness = 1, Transparency = isAct and 0.35 or 1.0 }, btn)
         local ico = mk("TextLabel", {
-            Size = UDim2.fromOffset(22, 36), Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.fromOffset(22, 34), Position = UDim2.fromOffset(10, 0),
             BackgroundTransparency = 1, Text = meta.tag, Font = Enum.Font.GothamBold,
             TextSize = 12, TextColor3 = isAct and T.Accent or T.Muted, ZIndex = 11,
         }, btn)
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, -40, 1, 0), Position = UDim2.fromOffset(36, 0),
+            Size = UDim2.new(1, -38, 1, 0), Position = UDim2.fromOffset(34, 0),
             BackgroundTransparency = 1, Text = meta.label, Font = Enum.Font.GothamSemibold,
-            TextSize = 12, TextColor3 = isAct and T.Text or T.Muted,
+            TextSize = 12, TextColor3 = isAct and T.Accent or T.Muted,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11,
         }, btn)
         btn.MouseEnter:Connect(function()
             if ActiveTabId ~= meta.id then
-                tw(btn, 0.14, { BackgroundTransparency = 0.55 })
+                tw(btn, 0.14, { BackgroundTransparency = 0.45 })
                 tw(lbl, 0.14, { TextColor3 = getTheme().Text })
             end
         end)
@@ -3792,11 +4606,12 @@ do (function()
                 tw(lbl, 0.14, { TextColor3 = getTheme().Muted })
             end
         end)
-        btn.MouseButton1Click:Connect(function() selectTab(meta.id) end)
-        NavButtons[meta.id] = { btn = btn, ico = ico, lbl = lbl }
+        btn.MouseButton1Click:Connect(function() selectTab(meta.id); if SearchBar.Text ~= "" then applySearchFilter() end end)
+        NavButtons[meta.id] = { btn = btn, st = btnSt, ico = ico, lbl = lbl }
         onTheme(function(nt)
             btn.BackgroundColor3 = nt.Card
             local act = (ActiveTabId == meta.id)
+            btnSt.Color = nt.Accent; btnSt.Transparency = act and 0.42 or 1.0
             lbl.TextColor3 = act and nt.Text or nt.Muted
             ico.TextColor3 = act and nt.Accent or nt.Muted
         end)
@@ -3811,28 +4626,33 @@ do (function()
     local function AddSection(page, title, subtitle)
         local T = getTheme()
         local box = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, subtitle and 32 or 22),
+            Size = UDim2.new(1, 0, 0, subtitle and 36 or 26),
             BackgroundTransparency = 1,
             LayoutOrder = nextOrder(page),
             ZIndex = 8,
         }, page)
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, 0, 0, 16), Position = UDim2.fromOffset(2, 2),
-            BackgroundTransparency = 1, Text = string.upper(title),
-            Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = T.Accent,
+            Size = UDim2.new(1, -26, 0, 18), Position = UDim2.fromOffset(4, 3),
+            BackgroundTransparency = 1, Text = title,
+            Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Accent,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
+        }, box)
+        local chev = mk("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3),
+            Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, Text = "↕",
+            Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Accent, ZIndex = 9,
         }, box)
         local sub = nil
         if subtitle then
             sub = mk("TextLabel", {
-                Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(2, 17),
+                Size = UDim2.new(1, -24, 0, 13), Position = UDim2.fromOffset(4, 21),
                 BackgroundTransparency = 1, Text = subtitle,
                 Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = T.Muted,
                 TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
             }, box)
         end
         onTheme(function(nt)
-            lbl.TextColor3 = nt.Accent
+            lbl.TextColor3 = nt.Accent; chev.TextColor3 = nt.Accent
             if sub then sub.TextColor3 = nt.Muted end
         end)
         return box
@@ -3841,35 +4661,40 @@ do (function()
     local function AddToggle(page, title, desc, cfgKey, onChanged)
         local T = getTheme()
         local card = mk("TextButton", {
-            Size = UDim2.new(1, 0, 0, desc and 50 or 40),
-            BackgroundColor3 = T.Card, BackgroundTransparency = 0.16,
+            Size = UDim2.new(1, 0, 0, desc and 46 or 38),
+            BackgroundColor3 = T.Card, BackgroundTransparency = 0.14,
             Text = "", AutoButtonColor = false, LayoutOrder = nextOrder(page), ZIndex = 8,
         }, page)
-        mk("UICorner", { CornerRadius = UDim.new(0, 11) }, card)
-        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.72 }, card)
+        mk("UICorner", { CornerRadius = UDim.new(0, 9) }, card)
+        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.80 }, card)
         local tLbl = mk("TextLabel", {
-            Size = UDim2.new(1, -76, 0, 18), Position = UDim2.fromOffset(14, desc and 8 or 11),
-            BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamSemibold,
+            Size = UDim2.new(1, -92, 0, 17), Position = UDim2.fromOffset(14, desc and 7 or 10),
+            BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamMedium,
             TextSize = 12, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
         }, card)
         local dLbl = nil
         if desc then
             dLbl = mk("TextLabel", {
-                Size = UDim2.new(1, -76, 0, 14), Position = UDim2.fromOffset(14, 27),
-                BackgroundTransparency = 1, Text = desc, Font = Enum.Font.GothamMedium,
+                Size = UDim2.new(1, -92, 0, 13), Position = UDim2.fromOffset(14, 25),
+                BackgroundTransparency = 1, Text = desc, Font = Enum.Font.Gotham,
                 TextSize = 10, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 9,
             }, card)
         end
+        local dots = mk("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -56, 0.5, 0),
+            Size = UDim2.fromOffset(22, 18), BackgroundTransparency = 1, Text = "•••",
+            Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.fromRGB(92, 92, 102), ZIndex = 9,
+        }, card)
         local track = mk("Frame", {
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
-            Size = UDim2.fromOffset(42, 22), BackgroundColor3 = Color3.fromRGB(44, 54, 74),
+            Size = UDim2.fromOffset(36, 18), BackgroundColor3 = Color3.fromRGB(34, 34, 40),
             BorderSizePixel = 0, ZIndex = 9,
         }, card)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, track)
         local knob = mk("Frame", {
             AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0),
-            Size = UDim2.fromOffset(16, 16), BackgroundColor3 = Color3.fromRGB(245, 250, 255),
+            Size = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.fromRGB(142, 142, 152),
             BorderSizePixel = 0, ZIndex = 10,
         }, track)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
@@ -3877,19 +4702,48 @@ do (function()
         local function sync(anim)
             local on = E.Config[cfgKey] == true
             local nt = getTheme()
-            local bgCol = on and nt.Accent or Color3.fromRGB(44, 54, 74)
-            local kPos = on and UDim2.new(1, -19, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
-            if anim then tw(track, 0.18, { BackgroundColor3 = bgCol }); tw(knob, 0.18, { Position = kPos })
-            else track.BackgroundColor3 = bgCol; knob.Position = kPos end
+            local bgCol = on and nt.Accent or Color3.fromRGB(34, 34, 40)
+            local kCol = on and Color3.fromRGB(252, 248, 248) or Color3.fromRGB(130, 130, 140)
+            local tCol = on and nt.Text or Color3.fromRGB(178, 178, 188)
+            local kPos = on and UDim2.new(1, -15, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+            if anim then
+                tw(track, 0.20, { BackgroundColor3 = bgCol })
+                tw(knob, 0.24, { Position = kPos, BackgroundColor3 = kCol }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                tw(tLbl, 0.18, { TextColor3 = tCol })
+            else
+                track.BackgroundColor3 = bgCol; knob.Position = kPos; knob.BackgroundColor3 = kCol; tLbl.TextColor3 = tCol
+            end
         end
 
-        card.MouseEnter:Connect(function() tw(card, 0.12, { BackgroundColor3 = getTheme().CardHover }) end)
-        card.MouseLeave:Connect(function() tw(card, 0.12, { BackgroundColor3 = getTheme().Card }) end)
+        card.MouseEnter:Connect(function()
+            tw(card, 0.14, { BackgroundColor3 = getTheme().CardHover })
+            tw(stroke, 0.14, { Transparency = 0.55 })
+            tw(dots, 0.14, { TextColor3 = getTheme().Accent })
+        end)
+        card.MouseLeave:Connect(function()
+            tw(card, 0.14, { BackgroundColor3 = getTheme().Card })
+            tw(stroke, 0.14, { Transparency = 0.80 })
+            tw(dots, 0.14, { TextColor3 = Color3.fromRGB(92, 92, 102) })
+        end)
+        local cardScale = mk("UIScale", { Scale = 1 }, card)
         card.MouseButton1Click:Connect(function()
-            E.Config[cfgKey] = not (E.Config[cfgKey] == true)
+            local newState = not (E.Config[cfgKey] == true)
+            E.Config[cfgKey] = newState
+            -- Сочный микро-импульс карточки + коралловая вспышка + обновление ArrayList
+            cardScale.Scale = 0.972
+            tw(cardScale, 0.24, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            stroke.Color = getTheme().Accent
+            stroke.Transparency = 0.20
+            task.delay(0.22, function()
+                if stroke and stroke.Parent then
+                    tw(stroke, 0.24, { Color = getTheme().Stroke, Transparency = 0.80 })
+                end
+            end)
             sync(true)
+            refreshArrayList()
             E.SaveConfig()
-            if onChanged then pcall(onChanged, E.Config[cfgKey]) end
+            E.Notify((newState and "✦ " or "✕ ") .. tostring(title) .. (newState and "  [ВКЛ]" or "  [ВЫКЛ]"))
+            if onChanged then pcall(onChanged, newState) end
         end)
 
         sync(false)
@@ -4251,6 +5105,15 @@ do (function()
             function() return E.Config.SelectedField end,
             function(v) E.Config.SelectedField = v; if E.Config.AutoFarm then E.Farm.State = "GoField" end end
         )
+        AddDropdown(p, "Паттерн фарма", {
+            "Saturator X-Snake (Pro)",
+            "Pine Tree Kettle (Blue)",
+            "Corner X-Snake (Natro)",
+            "Center Snake (Classic)",
+        },
+            function() return E.Config.FarmPattern or "Saturator X-Snake (Pro)" end,
+            function(v) E.Config.FarmPattern = v; E.Farm.StepIdx = 0 end
+        )
         AddToggle(p, "Фарм под тучами (Clouds)", "Держится под тучами ради +25% пыльцы и регена цветов", "FarmUnderClouds")
         AddToggle(p, "Фарм под шаром (Balloon)", "Держится под твоим шаром Buoyant Bee", "FarmUnderBalloon")
         _, syncAutoDig = AddToggle(p, "Авто-копание (Без захвата мыши)", "Копает через ToolCollect + ClickEvent — инвентарь 100% свободен!", "AutoDig")
@@ -4389,6 +5252,7 @@ do (function()
 
     -- TAB 3: LOOT & MOBS
     local MobTimerLabels = {}
+    local BossCDLabels = {}
     do (function()
         local p = Pages.LOOT
         local T = getTheme()
@@ -4422,6 +5286,43 @@ do (function()
         AddToggle(p, "Лутать ВЕСЬ лут со спраутов", "Пылесосит все токены после взрыва спраута", "LootAfterSprout")
         AddSlider(p, "Время сбора (Грибы / Спрауты / Плантеры)", "EventLootSec", 3, 25, 1, function(v) return tostring(math.floor(v)) .. " сек" end)
         AddSlider(p, "Радиус пылесоса лута (все события)", "EventLootRadius", 20, 95, 2, function(v) return tostring(math.floor(v)) .. " st" end)
+
+        AddSection(p, "⏰ Wealth Clock • 🐻 Tunnel Bear • 🪲 King Beetle (JSON КД)", "Работают СТРОГО между циклами • КД сохраняются в конфиг при перезапуске")
+        local bossCard = mk("Frame", {
+            Size = UDim2.new(1, 0, 0, 82), BackgroundColor3 = T.Card, BackgroundTransparency = 0.12,
+            BorderSizePixel = 0, LayoutOrder = nextOrder(p), ZIndex = 8,
+        }, p)
+        mk("UICorner", { CornerRadius = UDim.new(0, 11) }, bossCard)
+        local bcStroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.55 }, bossCard)
+        local bossNames = {
+            { k = "WealthClock", label = "⏰ Wealth Clock (Тикеты)" },
+            { k = "TunnelBear",  label = "🐻 Tunnel Bear (Туннель)" },
+            { k = "KingBeetle",  label = "🪲 King Beetle (Логово)" },
+        }
+        for i, bn in ipairs(bossNames) do
+            BossCDLabels[bn.k] = mk("TextLabel", {
+                Size = UDim2.new(1, -24, 0, 20), Position = UDim2.fromOffset(12, 8 + (i - 1) * 23),
+                BackgroundTransparency = 1, Text = bn.label .. ": ...",
+                Font = Enum.Font.GothamSemibold, TextSize = 11, TextColor3 = T.Text,
+                TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
+            }, bossCard)
+        end
+        onTheme(function(nt) bossCard.BackgroundColor3 = nt.Card; bcStroke.Color = nt.Stroke end)
+
+        AddToggle(p, "⏰ Авто Wealth Clock (60 мин)", "Ходит к тикет-часам между циклами, жмёт E и собирает токены", "AutoWealthClockRun")
+        AddToggle(p, "🐻 Авто Tunnel Bear (48ч / 40ч48м)", "Заходит в туннель, кайтит до смерти и пылесосит весь дроп", "KillTunnelBear")
+        AddToggle(p, "🪲 Авто King Beetle (24ч / 20ч24м)", "Кайтит по комнате возле Blue Flower и собирает весь дроп", "KillKingBeetle")
+        AddToggle(p, "Gifted Vicious Bee (-15% КД мобов)", "Уменьшает КД Tunnel Bear до 40ч48м и King Beetle до 20ч24м", "GiftedViciousCD")
+        AddSlider(p, "КД Wealth Clock (мин)", "WealthClockCDMin", 55, 120, 1, function(v) return tostring(math.floor(v)) .. " мин" end)
+        AddSlider(p, "Базовый КД Tunnel Bear (часы)", "TunnelBearCDHrs", 24, 48, 1, function(v) return tostring(math.floor(v)) .. " ч" end)
+        AddSlider(p, "Базовый КД King Beetle (часы)", "KingBeetleCDHrs", 12, 24, 1, function(v) return tostring(math.floor(v)) .. " ч" end)
+        AddButton(p, "⏰ СОБРАТЬ WEALTH CLOCK СЕЙЧАС", false, function() E.Farm.RunWealthClock(true) end)
+        AddButton(p, "🐻 УБИТЬ TUNNEL BEAR СЕЙЧАС", false, function() E.Farm.RunTunnelBear(true) end)
+        AddButton(p, "🪲 УБИТЬ KING BEETLE СЕЙЧАС", false, function() E.Farm.RunKingBeetle(true) end)
+        AddButton(p, "↺ СБРОСИТЬ СОХРАНЁННЫЕ ТАЙМЕРЫ КД", false, function()
+            E.Config.LastWealthClockAt = 0; E.Config.LastTunnelBearAt = 0; E.Config.LastKingBeetleAt = 0
+            E.SaveConfig(); E.Notify("Таймеры КД сброшены (все ГОТОВЫ)!")
+        end)
 
         AddSection(p, "🦀 Coconut Crab (Бой в небе — 0 урона)", "Зависает над полем пока пчёлы бьют краба, затем собирает весь лут")
         AddToggle(p, "Авто Coconut Crab (В небе)", "Автоматически убивает Coconut Crab когда таймер READY", "KillCocoCrab")
@@ -4856,10 +5757,50 @@ do (function()
                 local elapsed = math.max(1, os.clock() - E.StartTime)
                 local perHr = (math.max(0, honey - E.StartHoney) / elapsed) * 3600
 
-                StatusLbl.Text = string.format("%s  •  %d%% Pollen  •  %s/h", string.upper(tostring(E.Farm.State)), pct, E.FmtShort(perHr))
+                StatusLbl.Text = string.format("%s  •  %d%%  •  %s/h", string.upper(tostring(E.Farm.State)), pct, E.FmtShort(perHr))
                 StatusDot.BackgroundColor3 = E.Config.AutoFarm and Color3.fromRGB(64, 242, 160) or Color3.fromRGB(115, 130, 155)
                 FootTopLbl.Text = string.format("POLLEN  %d%%", pct)
                 tw(FootBarFill, 0.25, { Size = UDim2.new(ratio, 0, 1, 0) })
+
+                -- Обновление Top-Left Watermark HUD (FPS, Ping, Time, Pollen/h)
+                local fps = math.max(1, math.floor(1 / math.max(0.001, S.RunService.RenderStepped:Wait())))
+                local pingMs = 0
+                pcall(function()
+                    local st = game:GetService("Stats")
+                    pingMs = math.floor(st.Network.ServerStatsItem["Data Ping"]:GetValue())
+                end)
+                WmText.Text = string.format("aqumae  |  %s  |  %dfps  |  %dms  |  %s", S.LocalPlayer.Name, fps, pingMs, os.date("%H:%M:%S"))
+                WmSubText.Text = string.format("%s  •  %d%% Pollen  •  %s/h", string.upper(tostring(E.Farm.State)), pct, E.FmtShort(perHr))
+                tw(WmBarFill, 0.25, { Size = UDim2.new(ratio, 0, 1, 0) })
+                refreshArrayList()
+                if tickN % 3 == 0 then
+                    local tr = detectPlayingTrack()
+                    if tr ~= lastTrackName then
+                        lastTrackName = tr
+                        NpTitle.Text = tr
+                        local w = math.clamp(#tr * 7 + 128, 240, 340)
+                        tw(NowPlayPill, 0.28, { Size = UDim2.fromOffset(w, 46) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                        NpScale.Scale = 1.06
+                        tw(NpScale, 0.24, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                    end
+                end
+
+                -- Обновление живых таймеров Wealth Clock / Tunnel Bear / King Beetle
+                if BossCDLabels.WealthClock then
+                    local wLeft = E.Farm.GetBossCDLeft("WealthClock")
+                    BossCDLabels.WealthClock.Text = "⏰ Wealth Clock:  " .. E.Farm.FmtCD(wLeft)
+                    BossCDLabels.WealthClock.TextColor3 = (wLeft <= 0) and Color3.fromRGB(72, 242, 156) or getTheme().Muted
+                end
+                if BossCDLabels.TunnelBear then
+                    local tLeft = E.Farm.GetBossCDLeft("TunnelBear")
+                    BossCDLabels.TunnelBear.Text = "🐻 Tunnel Bear:   " .. E.Farm.FmtCD(tLeft) .. (E.Config.GiftedViciousCD and "  (-15%)" or "")
+                    BossCDLabels.TunnelBear.TextColor3 = (tLeft <= 0) and Color3.fromRGB(72, 242, 156) or getTheme().Muted
+                end
+                if BossCDLabels.KingBeetle then
+                    local kLeft = E.Farm.GetBossCDLeft("KingBeetle")
+                    BossCDLabels.KingBeetle.Text = "🪲 King Beetle:   " .. E.Farm.FmtCD(kLeft) .. (E.Config.GiftedViciousCD and "  (-15%)" or "")
+                    BossCDLabels.KingBeetle.TextColor3 = (kLeft <= 0) and Color3.fromRGB(72, 242, 156) or getTheme().Muted
+                end
 
                 if GuardInfoLbl then
                     GuardInfoLbl.Text = string.format(
@@ -4900,68 +5841,95 @@ do (function()
     applyCustomBg()
     applyLiveBgPreset()
 
-    -- Cinematic Launch Splash -> Main Window Reveal
+    -- Cinematic Launch Splash -> Cascade HUD + Main Window Reveal
     E.Janitor:Spawn("LaunchSplash", function()
         local T = getTheme()
+        WatermarkPill.Position = UDim2.fromOffset(14, -44)
+        WatermarkSub.Position = UDim2.fromOffset(14, -44)
+        ArrayListWrap.Position = UDim2.new(1, 250, 0, 12)
+
         local splash = mk("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(338, 114),
-            BackgroundColor3 = T.Bg,
-            BackgroundTransparency = 0.06,
+            Size = UDim2.fromOffset(368, 128),
+            BackgroundColor3 = Color3.fromRGB(14, 12, 14),
+            BackgroundTransparency = 0.04,
             BorderSizePixel = 0,
             ZIndex = 90,
         }, ScreenGui)
-        local spScale = mk("UIScale", { Scale = 0.84 }, splash)
+        local spScale = mk("UIScale", { Scale = 0.78 }, splash)
         mk("UICorner", { CornerRadius = UDim.new(0, 16) }, splash)
-        local spStroke = mk("UIStroke", { Color = T.Accent, Thickness = 1.4, Transparency = 0.25 }, splash)
-        mk("UIGradient", { Color = ColorSequence.new(T.Accent, T.Accent2), Rotation = 45 }, spStroke)
+        local spStroke = mk("UIStroke", { Color = T.Accent, Thickness = 1.5, Transparency = 0.20 }, splash)
+        mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent), Rotation = 35 }, spStroke)
 
-        local sLogo, sParts = createLogoMark(splash, 48, UDim2.fromOffset(22, 22))
+        local sLogo, sParts = createLogoMark(splash, 52, UDim2.fromOffset(24, 24))
         sLogo.ZIndex = 92
 
         mk("TextLabel", {
-            Size = UDim2.fromOffset(228, 24), Position = UDim2.fromOffset(82, 22),
-            BackgroundTransparency = 1, Text = "aqumae dlc " .. E.Version,
-            Font = Enum.Font.GothamBold, TextSize = 19, TextColor3 = T.Text,
+            Size = UDim2.fromOffset(250, 26), Position = UDim2.fromOffset(88, 22),
+            BackgroundTransparency = 1, Text = "aqumae dlc  " .. E.Version,
+            Font = Enum.Font.MontserratBold, TextSize = 19, TextColor3 = T.Text,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 92,
         }, splash)
 
         local spSub = mk("TextLabel", {
-            Size = UDim2.fromOffset(234, 16), Position = UDim2.fromOffset(82, 48),
-            BackgroundTransparency = 1, Text = "Activating Google-Grade Guard Shield...",
-            Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Muted,
+            Size = UDim2.fromOffset(256, 16), Position = UDim2.fromOffset(88, 52),
+            BackgroundTransparency = 1, Text = "Инициализация Guard • 2/200 регистров...",
+            Font = Enum.Font.MontserratMedium, TextSize = 11, TextColor3 = T.Muted,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 92,
         }, splash)
 
         local progBg = mk("Frame", {
-            Size = UDim2.new(1, -44, 0, 5), Position = UDim2.new(0, 22, 1, -20),
-            BackgroundColor3 = Color3.fromRGB(255, 255, 255), BackgroundTransparency = 0.88,
+            Size = UDim2.new(1, -48, 0, 5), Position = UDim2.new(0, 24, 1, -22),
+            BackgroundColor3 = Color3.fromRGB(42, 28, 30), BackgroundTransparency = 0.25,
             BorderSizePixel = 0, ClipsDescendants = true, ZIndex = 92,
         }, splash)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, progBg)
         local progFill = mk("Frame", { Size = UDim2.new(0, 0, 1, 0), BackgroundColor3 = T.Accent, BorderSizePixel = 0, ZIndex = 93 }, progBg)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, progFill)
+        mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent) }, progFill)
 
-        tw(spScale, 0.30, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        tw(sParts.diamond, 0.90, { Rotation = 225 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
-        tw(progFill, 0.38, { Size = UDim2.new(0.58, 0, 1, 0) })
-        task.wait(0.40)
+        tw(spScale, 0.36, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        tw(sParts.diamond, 1.10, { Rotation = 225 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
+        tw(progFill, 0.40, { Size = UDim2.new(0.45, 0, 1, 0) })
+        task.wait(0.42)
 
         if not E.Alive() then pcall(function() splash:Destroy() end); return end
-        spSub.Text = "Dual-Engine Flight & Smart AI Ready!"
-        tw(progFill, 0.38, { Size = UDim2.new(1, 0, 1, 0) })
-        task.wait(0.40)
+        spSub.Text = "Загрузка AI-фарма, боссов и КД..."
+        tw(progFill, 0.42, { Size = UDim2.new(0.84, 0, 1, 0) })
+        task.wait(0.44)
 
-        tw(spScale, 0.20, { Scale = 0.88 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-        tw(splash, 0.20, { BackgroundTransparency = 1 })
-        task.wait(0.20)
+        if not E.Alive() then pcall(function() splash:Destroy() end); return end
+        spSub.Text = "Готово! Добро пожаловать в aqumae " .. E.Version
+        tw(progFill, 0.28, { Size = UDim2.new(1, 0, 1, 0) })
+        task.wait(0.32)
+
+        tw(spScale, 0.24, { Scale = 0.86 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+        tw(splash, 0.24, { BackgroundTransparency = 1 })
+        tw(spStroke, 0.22, { Transparency = 1 })
+        task.wait(0.24)
         pcall(function() splash:Destroy() end)
 
         if not E.Alive() then return end
-        MainScale.Scale = 0.90
+        MainScale.Scale = 0.88
         MainWindow.Visible = true
-        tw(MainScale, 0.34, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        tw(MainScale, 0.36, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        -- Каскадный выезд Top-Left HUD, Top-Center Now Playing и Top-Right Neon ArrayList
+        tw(WatermarkPill, 0.38, { Position = UDim2.fromOffset(14, 10) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        task.delay(0.06, function()
+            if E.Alive() then
+                tw(NowPlayPill, 0.42, { Position = UDim2.new(0.5, 0, 0, 10) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            end
+        end)
+        task.delay(0.08, function()
+            if E.Alive() then tw(WatermarkSub, 0.38, { Position = UDim2.fromOffset(14, 45) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out) end
+        end)
+        task.delay(0.12, function()
+            if E.Alive() then
+                refreshArrayList()
+                tw(ArrayListWrap, 0.42, { Position = UDim2.new(1, -14, 0, 12) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+            end
+        end)
         selectTab("FARM")
         E.Notify("aqumae dlc " .. E.Version .. " защищён и готов! (F1 Фарм)")
     end)
