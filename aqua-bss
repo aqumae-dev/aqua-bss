@@ -30,7 +30,7 @@ S.PlayerGui = S.LocalPlayer:WaitForChild("PlayerGui")
 
 local E = {
     Version = "v9.0",
-    ConfigFile = "aqumae_dlc_v7_config.json",
+    ConfigFile = "aqumae_dlc_v9_config.json",
     StartTime = os.clock(),
     StartHoney = nil,
     UIInteracting = false,
@@ -782,53 +782,56 @@ do (function()
             local dx, dz = pos.X - hrp.Position.X, pos.Z - hrp.Position.Z
             local flatDist = math.sqrt(dx * dx + dz * dz)
             if flatDist <= arriveDist and math.abs(hrp.Position.Y - pos.Y) <= 12 then
-                pcall(function() hum:Move(Vector3.zero, false) end)
                 return true
             end
             local now = os.clock()
-            if (now - t0) >= timeout then
-                pcall(function() hum:Move(Vector3.zero, false) end)
-                return false
-            end
+            if (now - t0) >= timeout then return false end
             if interruptFn and (now - lastInt) >= 0.14 then
                 lastInt = now
-                if interruptFn() then
-                    pcall(function() hum:Move(Vector3.zero, false) end)
-                    return false
-                end
+                if interruptFn() then return false end
             end
 
-            if flatDist <= 16 and flatDist > 0.05 then
-                -- Прямой вектор без дуги разворота (0 кружения вокруг точки на любой скорости)
-                local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
-                pcall(function()
-                    if hum.Sit then hum.Sit = false end
-                    hum:Move(dir, false)
-                end)
-            elseif (now - lastMoveCall) >= 0.08 then
+            if (now - lastMoveCall) >= 0.08 then
                 lastMoveCall = now
                 pcall(function() if hum.Sit then hum.Sit = false end; hum:MoveTo(pos) end)
             end
+            -- Гасим боковой занос при приближении (<= 8 стадов), чтобы не кружить вокруг точки
+            if flatDist <= 8 and flatDist > 0.1 then
+                local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
+                local vel = hrp.AssemblyLinearVelocity
+                local flatVel = Vector3.new(vel.X, 0, vel.Z)
+                local spd = flatVel.Magnitude
+                if spd > 20 and flatVel.Unit:Dot(dir) < 0.78 then
+                    pcall(function()
+                        hrp.AssemblyLinearVelocity = Vector3.new(dir.X * math.min(spd, 38), vel.Y, dir.Z * math.min(spd, 38))
+                    end)
+                end
+            end
             if (hrp.Position - lastPos).Magnitude >= 1.2 then
                 lastPos = hrp.Position; lastProgress = now
-            elseif (now - lastProgress) >= 0.50 then
-                lastProgress = now; pcall(function() hum.Jump = true end)
+            elseif (now - lastProgress) >= 0.55 then
+                lastProgress = now
+                -- Обход препятствия (например плантера): шаг вбок + прыжок
+                pcall(function()
+                    hum.Jump = true
+                    local side = Vector3.new(-(dz / math.max(flatDist, 0.1)), 0, dx / math.max(flatDist, 0.1)) * 6
+                    hum:MoveTo(hrp.Position + side)
+                end)
             end
             S.RunService.Heartbeat:Wait()
         end
-        pcall(function() hum:Move(Vector3.zero, false) end)
         if not E.Config.AutoFarm then Mover.StopWalk() end
         return false
     end
 
-    -- Сверхточный сборщик токенов/пузырей: прямой вектор hum:Move + анти-кружение + мгновенный выход при сборе
+    -- Сверхточный сборщик токенов/пузырей: hum:MoveTo (не перебивается ControlModule!) + гашение заноса по оси + мгновенный выход
     function Mover.CollectTarget(part, timeout, force)
         if not E.Alive() or (not force and not E.Config.AutoFarm) or not part or not part.Parent then return false end
         local _, hrp, hum = Mover.GetChar()
         if not hrp or not hum or hum.Health <= 0 then return false end
 
         timeout = tonumber(timeout) or 1.8
-        local t0, lastProgress, lastPos = os.clock(), os.clock(), hrp.Position
+        local t0, lastMoveCall, lastProgress, lastPos = os.clock(), -1e9, os.clock(), hrp.Position
         local atCenterSince = nil
         local fti = (type(firetouchinterest) == "function") and firetouchinterest or nil
         local lastFti = 0
@@ -842,10 +845,7 @@ do (function()
 
         while E.Alive() and (force or E.Config.AutoFarm) do
             if not hrp.Parent or not hum.Parent or hum.Health <= 0 then return false end
-            if isGone() then
-                pcall(function() hum:Move(Vector3.zero, false) end)
-                return true
-            end
+            if isGone() then return true end
             local now = os.clock()
             if (now - t0) >= timeout then break end
 
@@ -853,34 +853,32 @@ do (function()
             local dx, dz = pos.X - hrp.Position.X, pos.Z - hrp.Position.Z
             local flatDist = math.sqrt(dx * dx + dz * dz)
 
-            if fti and isCollectible and flatDist <= 9 and (now - lastFti) >= 0.08 then
+            if fti and isCollectible and flatDist <= 10 and (now - lastFti) >= 0.07 then
                 lastFti = now
                 pcall(function() fti(hrp, part, 0); fti(hrp, part, 1) end)
             end
 
-            if flatDist <= 1.6 then
-                pcall(function() hum:Move(Vector3.zero, false) end)
+            if flatDist <= 1.8 then
                 if not atCenterSince then atCenterSince = now end
                 if isGone() then return true end
                 if (now - atCenterSince) >= 0.14 then
-                    -- Для Particles (пузырей/марков) касание центра уже засчитано
                     return (not isCollectible) or isGone()
                 end
-            elseif flatDist > 0.05 then
+            else
                 atCenterSince = nil
-                local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
-                pcall(function()
-                    if hum.Sit then hum.Sit = false end
-                    hum:Move(dir, false)
-                end)
-                -- Гасим лишний боковой занос на высокой скорости, чтобы не кружить вокруг токена
-                if flatDist <= 7 then
+                if (now - lastMoveCall) >= 0.06 then
+                    lastMoveCall = now
+                    pcall(function() if hum.Sit then hum.Sit = false end; hum:MoveTo(pos) end)
+                end
+                -- Ведём ровно по оси токена: при сближении <= 8 стадов гасим боковой занос
+                if flatDist <= 8 and flatDist > 0.1 then
+                    local dir = Vector3.new(dx / flatDist, 0, dz / flatDist)
                     local vel = hrp.AssemblyLinearVelocity
                     local flatVel = Vector3.new(vel.X, 0, vel.Z)
                     local spd = flatVel.Magnitude
-                    if spd > 18 and flatVel.Unit:Dot(dir) < 0.78 then
+                    if spd > 18 and flatVel.Unit:Dot(dir) < 0.80 then
                         pcall(function()
-                            hrp.AssemblyLinearVelocity = Vector3.new(dir.X * math.min(spd, 34), vel.Y, dir.Z * math.min(spd, 34))
+                            hrp.AssemblyLinearVelocity = Vector3.new(dir.X * math.min(spd, 36), vel.Y, dir.Z * math.min(spd, 36))
                         end)
                     end
                 end
@@ -888,12 +886,11 @@ do (function()
 
             if (hrp.Position - lastPos).Magnitude >= 1.0 then
                 lastPos = hrp.Position; lastProgress = now
-            elseif (now - lastProgress) >= 0.45 then
+            elseif (now - lastProgress) >= 0.50 then
                 lastProgress = now; pcall(function() hum.Jump = true end)
             end
             S.RunService.Heartbeat:Wait()
         end
-        pcall(function() hum:Move(Vector3.zero, false) end)
         return isGone()
     end
 
@@ -1482,84 +1479,133 @@ do (function()
         return E.Remotes.Fire("ItemPackageEvent", 1.5, "Mask_" .. maskName, "Equip", { Type = maskName, Category = "Accessory" })
     end
 
+    -- TURBO AXIS-LOCKED LOOT VACUUM: лутает 100% токенов ровно по их оси (X, Z) без пролётов и пропусков!
     function Farm.SweepLootAround(centerPos, duration, radius, minStaySec)
-        local dur = math.clamp(tonumber(duration) or tonumber(E.Config.EventLootSec) or 10, 3, 30)
-        local maxR = math.clamp(tonumber(radius) or tonumber(E.Config.EventLootRadius) or 58, 20, 95)
-        local minStay = math.min(dur, tonumber(minStaySec) or 0.90)
+        local dur = math.clamp(tonumber(duration) or tonumber(E.Config.EventLootSec) or 12, 4, 35)
+        local maxR = math.clamp(tonumber(radius) or tonumber(E.Config.EventLootRadius) or 64, 24, 100)
+        local minStay = math.min(dur, math.max(1.8, tonumber(minStaySec) or 2.2))
         local startedAt = os.clock()
         local deadline = startedAt + dur
         local emptySince = nil
+        local triesMap = setmetatable({}, { __mode = "k" })
         local visited = setmetatable({}, { __mode = "k" })
         local hasFTI = (type(firetouchinterest) == "function")
+
+        -- Короткая пауза чтобы вылетающие из плантера/моба/гриба токены успели появиться
+        task.wait(0.35)
 
         while E.Alive() and os.clock() < deadline do
             local col = E.Resolver.Get("Collectibles")
             local _, hrp, hum = E.Mover.GetChar()
             if not col or not hrp or not hum or hum.Health <= 0 then break end
             local now = os.clock()
-            local best, bestScore = nil, 1e9
+            local cands = {}
             for _, p in ipairs(col:GetChildren()) do
-                if p:IsA("BasePart") and p.Parent and p.Transparency < 0.92 then
+                if p:IsA("BasePart") and p.Parent and p.Transparency < 0.88 then
                     local vExp = visited[p]
                     if not vExp or now >= vExp then
                         local tPos = p.Position
                         local fromCenter = (tPos - centerPos).Magnitude
                         local fromMe = (tPos - hrp.Position).Magnitude
-                        if (fromCenter <= maxR or fromMe <= 45) and math.abs(tPos.Y - centerPos.Y) <= 35 then
-                            local rareBonus = 0
-                            if E.Config.PrioritizeRareTokens then
-                                local dec = p:FindFirstChildOfClass("Decal")
-                                local tex = dec and tostring(dec.Texture or "") or ""
-                                if string.find(tex, "1629547638", 1, true) then
-                                    rareBonus = 52
-                                elseif p:FindFirstChildOfClass("ParticleEmitter") or p:FindFirstChildOfClass("Sparkles") then
-                                    rareBonus = 30
-                                elseif p.Color ~= Color3.fromRGB(248, 248, 248) or string.find(tex, "Ticket", 1, true) then
-                                    rareBonus = 18
-                                end
+                        if (fromCenter <= maxR or fromMe <= 52) and math.abs(tPos.Y - centerPos.Y) <= 38 then
+                            local dec = p:FindFirstChildWhichIsA("Decal")
+                            local tex = dec and tostring(dec.Texture or "") or ""
+                            local prio = 20 -- High-priority база для ВСЕХ дроп-токенов (плантеры/мобы/грибы/спрауты)
+                            if string.find(tex, "1629547638", 1, true) or string.find(string.lower(tex), "link", 1, true) then
+                                prio = prio + 65
+                            elseif p:FindFirstChildOfClass("ParticleEmitter") or p:FindFirstChildOfClass("Sparkles") then
+                                prio = prio + 45
+                            elseif p.Color ~= Color3.fromRGB(248, 248, 248) or string.find(string.lower(tex), "ticket", 1, true) then
+                                prio = prio + 28
                             end
-                            local score = fromMe - rareBonus
-                            if score < bestScore then bestScore = score; best = p end
+                            table.insert(cands, { part = p, pos = tPos, d = fromMe, prio = prio })
                         end
                     end
                 end
             end
+
+            local best, bestScore = nil, 1e9
+            local nC = #cands
+            for i = 1, nC do
+                local a = cands[i]
+                local cl = 0
+                for j = 1, nC do
+                    if i ~= j and (a.pos - cands[j].pos).Magnitude <= 11 then
+                        cl = cl + 6
+                        if cl >= 24 then cl = 24; break end
+                    end
+                end
+                local sc = a.d - (a.prio + cl)
+                if sc < bestScore then bestScore = sc; best = a.part end
+            end
+
             if best then
                 emptySince = nil
-                local tokDeadline = os.clock() + 0.78
-                local lastMove = 0
+                local tokDeadline = os.clock() + 1.35
                 local picked = false
+                local atCenterSince = nil
+                local lastFti, lastMove = 0, -1e9
                 while E.Alive() and os.clock() < tokDeadline and os.clock() < deadline do
-                    if not best.Parent or best.Transparency >= 0.92 then
+                    if not best.Parent or best.Transparency >= 0.88 then
                         picked = true; break
                     end
                     local _, hNow, humNow = E.Mover.GetChar()
                     if not hNow or not humNow or humNow.Health <= 0 then break end
                     local tPos = best.Position
-                    local flatD = Vector2.new(hNow.Position.X - tPos.X, hNow.Position.Z - tPos.Z).Magnitude
-                    if hasFTI and flatD <= 12 then
+                    local dx, dz = tPos.X - hNow.Position.X, tPos.Z - hNow.Position.Z
+                    local flatD = math.sqrt(dx * dx + dz * dz)
+
+                    if hasFTI and flatD <= 11 and (os.clock() - lastFti) >= 0.06 then
+                        lastFti = os.clock()
                         pcall(firetouchinterest, hNow, best, 0)
                         pcall(firetouchinterest, hNow, best, 1)
                     end
-                    if flatD <= 2.0 and math.abs(hNow.Position.Y - tPos.Y) <= 10 then
-                        picked = true
-                        break
-                    end
-                    if (os.clock() - lastMove) >= 0.07 then
-                        lastMove = os.clock()
-                        pcall(function() if humNow.Sit then humNow.Sit = false end; humNow:MoveTo(tPos) end)
+
+                    if flatD <= 1.8 and math.abs(hNow.Position.Y - tPos.Y) <= 10 then
+                        if not atCenterSince then atCenterSince = os.clock() end
+                        if not best.Parent or best.Transparency >= 0.88 then picked = true; break end
+                        if (os.clock() - atCenterSince) >= 0.14 then picked = true; break end
+                    elseif flatD > 0.05 then
+                        atCenterSince = nil
+                        -- hum:MoveTo (не перебивается ControlModule!) + жёсткое гашение бокового заноса по оси токена
+                        if (os.clock() - lastMove) >= 0.06 then
+                            lastMove = os.clock()
+                            pcall(function() if humNow.Sit then humNow.Sit = false end; humNow:MoveTo(tPos) end)
+                        end
+                        if flatD <= 9 then
+                            local dir = Vector3.new(dx / flatD, 0, dz / flatD)
+                            local vel = hNow.AssemblyLinearVelocity
+                            local flatVel = Vector3.new(vel.X, 0, vel.Z)
+                            local spd = flatVel.Magnitude
+                            if spd > 18 and flatVel.Unit:Dot(dir) < 0.82 then
+                                pcall(function()
+                                    hNow.AssemblyLinearVelocity = Vector3.new(dir.X * math.min(spd, 36), vel.Y, dir.Z * math.min(spd, 36))
+                                end)
+                            end
+                        end
                     end
                     S.RunService.Heartbeat:Wait()
                 end
-                visited[best] = os.clock() + 4.0
-                if picked then Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1 end
+
+                if picked or not best.Parent or best.Transparency >= 0.88 then
+                    Farm.Stats.TokensLooted = Farm.Stats.TokensLooted + 1
+                    visited[best] = os.clock() + 3.0
+                    triesMap[best] = nil
+                else
+                    local tr = (triesMap[best] or 0) + 1
+                    triesMap[best] = tr
+                    if tr >= 2 then
+                        visited[best] = os.clock() + 2.5
+                        triesMap[best] = nil
+                    end
+                end
                 S.RunService.Heartbeat:Wait()
             else
                 if (now - startedAt) >= minStay then
                     if not emptySince then emptySince = now
-                    elseif (now - emptySince) >= 0.45 then break end
+                    elseif (now - emptySince) >= 1.15 then break end
                 end
-                task.wait(0.04)
+                task.wait(0.05)
             end
         end
     end
@@ -1616,6 +1662,33 @@ do (function()
             table.insert(res, { key = info.key, label = info.label, field = info.field, cfgKey = info.cfgKey, ready = anyReady, text = bestText })
         end
         return res
+    end
+
+    function E.Timers.IsMobReady(mobKey)
+        local lowKey = string.lower(tostring(mobKey or ""))
+        if lowKey == "" then return false end
+        local folder = E.Resolver.Get("MonsterSpawners")
+        if not folder then return false end
+        for _, sp in ipairs(folder:GetChildren()) do
+            if string.find(string.lower(sp.Name), lowKey, 1, true) then
+                local rdy = extractSpawnerTimer(sp)
+                if rdy then return true end
+            end
+        end
+        return false
+    end
+
+    function E.Timers.GetSpawnerPos(mobKey)
+        local lowKey = string.lower(tostring(mobKey or ""))
+        local folder = E.Resolver.Get("MonsterSpawners")
+        if not folder or lowKey == "" then return nil end
+        for _, sp in ipairs(folder:GetChildren()) do
+            if string.find(string.lower(sp.Name), lowKey, 1, true) then
+                local pp = (sp:IsA("BasePart") and sp) or sp:FindFirstChildWhichIsA("BasePart", true)
+                if pp and pp.Parent then return pp.Position end
+            end
+        end
+        return nil
     end
 
     function E.Timers.GetReadyBugFields()
@@ -1814,17 +1887,62 @@ do (function()
         return string.format("%02d:%02d:%02d", h, m, s)
     end
 
+    -- Автопроверка живого таймера Wealth Clock в Workspace.Toys
+    function E.Timers.CheckWealthClockLive()
+        local toys = E.Resolver.Get("Toys")
+        local wc = toys and toys:FindFirstChild("Wealth Clock")
+        if wc then
+            for _, d in ipairs(wc:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" then
+                    local txt = d.Text:gsub("^%s+", ""):gsub("%s+$", "")
+                    local h, m, s = string.match(txt, "(%d+):(%d+):(%d+)")
+                    if h and m and s then
+                        local sec = tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(s)
+                        if sec > 0 then return false, sec, txt end
+                    else
+                        local mm, ss = string.match(txt, "(%d+):(%d+)")
+                        if mm and ss then
+                            local sec = tonumber(mm) * 60 + tonumber(ss)
+                            if sec > 0 then return false, sec, txt end
+                        end
+                    end
+                end
+            end
+        end
+        return true, 0, "ГОТОВ"
+    end
+
     function Farm.GetBossCDLeft(kind)
         local now = os.time()
         local gvMult = E.Config.GiftedViciousCD and 0.85 or 1.0
         local cdSec, lastAt = 0, 0
         if kind == "WealthClock" then
+            local liveReady, liveSec = E.Timers.CheckWealthClockLive()
+            if not liveReady and liveSec > 0 then return liveSec end
             cdSec = math.clamp(tonumber(E.Config.WealthClockCDMin) or 60, 55, 180) * 60
             lastAt = tonumber(E.Config.LastWealthClockAt) or 0
         elseif kind == "TunnelBear" then
+            if E.Resolver.Get("MonsterSpawners") and not E.Timers.IsMobReady("Tunnel Bear") then
+                local all = E.Timers.GetAllMobs()
+                for _, m in ipairs(all) do
+                    if m.key == "Tunnel Bear" and not m.ready and m.text ~= "—" then
+                        local h, mn, sc = string.match(m.text, "(%d+):(%d+):(%d+)")
+                        if h and mn and sc then return tonumber(h) * 3600 + tonumber(mn) * 60 + tonumber(sc) end
+                    end
+                end
+            end
             cdSec = math.clamp(tonumber(E.Config.TunnelBearCDHrs) or 48, 24, 48) * 3600 * gvMult
             lastAt = tonumber(E.Config.LastTunnelBearAt) or 0
         elseif kind == "KingBeetle" then
+            if E.Resolver.Get("MonsterSpawners") and not E.Timers.IsMobReady("King Beetle") then
+                local all = E.Timers.GetAllMobs()
+                for _, m in ipairs(all) do
+                    if m.key == "King Beetle" and not m.ready and m.text ~= "—" then
+                        local h, mn, sc = string.match(m.text, "(%d+):(%d+):(%d+)")
+                        if h and mn and sc then return tonumber(h) * 3600 + tonumber(mn) * 60 + tonumber(sc) end
+                    end
+                end
+            end
             cdSec = math.clamp(tonumber(E.Config.KingBeetleCDHrs) or 24, 12, 24) * 3600 * gvMult
             lastAt = tonumber(E.Config.LastKingBeetleAt) or 0
         end
@@ -1993,8 +2111,9 @@ do (function()
         Farm.State = "KING BEETLE"
         E.Notify("🪲 Лечу в логово King Beetle (возле Blue Flower)...")
 
+        local spPos = E.Timers.GetSpawnerPos("King Beetle")
         local lairEntrance = Vector3.new(188, 4, 173)
-        local lairCenter = Vector3.new(218, 4, 140)
+        local lairCenter = spPos and Vector3.new(spPos.X, spPos.Y + 2, spPos.Z) or Vector3.new(218, 4, 140)
 
         if not E.Mover.SkyDropTo(lairEntrance, true) then return false end
         if not E.Mover.WalkTo(lairCenter, 5.5, 5.0, true) then return false end
@@ -2218,9 +2337,11 @@ do (function()
                     if harvested then
                         Farm.Stats.PlantersHarvested = Farm.Stats.PlantersHarvested + 1
                         Farm.PlanterPlacedAt[p.name] = nil
-                        E.Notify("✓ Собран плантер: " .. tostring(p.name))
+                        E.Notify("✓ Собран плантер: " .. tostring(p.name) .. " — пылесошу ВЕСЬ лут!")
                         if E.Config.PlanterLootSweep then
-                            Farm.SweepLootAround(p.pos, E.Config.EventLootSec, E.Config.EventLootRadius, 2.8)
+                            Farm.State = "LOOT PLANTER"
+                            task.wait(0.65)
+                            Farm.SweepLootAround(p.pos, math.max(12, tonumber(E.Config.EventLootSec) or 12), math.max(62, tonumber(E.Config.EventLootRadius) or 62), 3.2)
                         end
                     end
                 end
@@ -3692,38 +3813,27 @@ do (function()
         local root = mk("Frame", {
             Size = UDim2.fromOffset(px, px),
             Position = pos or UDim2.fromOffset(0, 0),
-            BackgroundColor3 = T.Card,
-            BackgroundTransparency = 0.08,
+            BackgroundColor3 = Color3.fromRGB(16, 13, 15),
+            BackgroundTransparency = 0.04,
             BorderSizePixel = 0,
         }, parent)
-        mk("UICorner", { CornerRadius = UDim.new(0, math.max(7, math.floor(px * 0.28))) }, root)
-        local outerStroke = mk("UIStroke", { Color = T.Accent, Thickness = 1.4, Transparency = 0.22 }, root)
-        local outerGrad = mk("UIGradient", { Color = ColorSequence.new(T.Accent, T.Accent2), Rotation = 45 }, outerStroke)
+        mk("UICorner", { CornerRadius = UDim.new(0, math.max(8, math.floor(px * 0.28))) }, root)
+        local outerStroke = mk("UIStroke", { Color = T.Accent, Thickness = 1.4, Transparency = 0.20 }, root)
+        local outerGrad = mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent), Rotation = 45 }, outerStroke)
 
-        local dSize = math.floor(px * 0.52)
-        local diamond = mk("Frame", {
+        local letter = mk("TextLabel", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(dSize, dSize),
-            Rotation = 45,
-            BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-            BorderSizePixel = 0,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = "A",
+            Font = Enum.Font.GothamBlack,
+            TextSize = math.max(14, math.floor(px * 0.62)),
+            TextColor3 = Color3.fromRGB(255, 255, 255),
         }, root)
-        mk("UICorner", { CornerRadius = UDim.new(0, math.max(3, math.floor(px * 0.10))) }, diamond)
-        local dGrad = mk("UIGradient", { Color = ColorSequence.new(T.Accent, T.Accent2), Rotation = 135 }, diamond)
+        local dGrad = mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent), Rotation = 90 }, letter)
 
-        local coreSize = math.max(4, math.floor(px * 0.22))
-        local core = mk("Frame", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.fromScale(0.5, 0.5),
-            Size = UDim2.fromOffset(coreSize, coreSize),
-            BackgroundColor3 = Color3.fromRGB(245, 252, 255),
-            BackgroundTransparency = 0.08,
-            BorderSizePixel = 0,
-        }, diamond)
-        mk("UICorner", { CornerRadius = UDim.new(0, 2) }, core)
-
-        return root, { stroke = outerStroke, outerGrad = outerGrad, diamond = diamond, dGrad = dGrad }
+        return root, { stroke = outerStroke, outerGrad = outerGrad, diamond = letter, dGrad = dGrad }
     end
 
     local ToastHolder = mk("Frame", {
@@ -5894,7 +6004,6 @@ do (function()
         mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent) }, progFill)
 
         tw(spScale, 0.36, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        tw(sParts.diamond, 1.10, { Rotation = 225 }, Enum.EasingStyle.Quint, Enum.EasingDirection.InOut)
         tw(progFill, 0.40, { Size = UDim2.new(0.45, 0, 1, 0) })
         task.wait(0.42)
 
@@ -5922,7 +6031,7 @@ do (function()
         tw(WatermarkPill, 0.38, { Position = UDim2.new(0, 14, 1, -78) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         task.delay(0.06, function()
             if E.Alive() then
-                tw(NowPlayPill, 0.42, { Position = UDim2.new(0.5, 0, 0, 10) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                tw(NowPlayPill, 0.42, { Position = UDim2.new(0.5, 0, 0, 52) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             end
         end)
         task.delay(0.08, function()
