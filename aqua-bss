@@ -3606,7 +3606,9 @@ do (function()
 
     local function mk(cls, props, parent)
         local inst = Instance.new(cls)
-        for k, v in pairs(props or {}) do inst[k] = v end
+        for k, v in pairs(props or {}) do
+            pcall(function() inst[k] = v end)
+        end
         if parent then inst.Parent = parent end
         return inst
     end
@@ -3944,9 +3946,9 @@ do (function()
     mk("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10) }, SearchBar)
     local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(36, 34, 38), Thickness = 1, Transparency = 0.30 }, SearchBar)
 
-    -- Плавающий Top-Left Watermark HUD (шрифт Montserrat + фирменный коралловый неон темы + бар пыльцы)
+    -- Плавающий Bottom-Left Watermark HUD (опущен вниз слева — не перекрывает кнопки Roblox и баффы BSS!)
     local WatermarkPill = mk("Frame", {
-        Position = UDim2.fromOffset(14, 10),
+        Position = UDim2.new(0, 14, 1, -78),
         Size = UDim2.fromOffset(396, 30),
         BackgroundColor3 = Color3.fromRGB(16, 13, 15),
         BackgroundTransparency = 0.14,
@@ -3963,18 +3965,18 @@ do (function()
     }, WmStroke)
     local WmAccent = mk("TextLabel", {
         Size = UDim2.fromOffset(22, 30), Position = UDim2.fromOffset(9, 0),
-        BackgroundTransparency = 1, Text = "A", Font = Enum.Font.MontserratBold,
+        BackgroundTransparency = 1, Text = "A", Font = Enum.Font.GothamBold,
         TextSize = 15, TextColor3 = getTheme().Accent, ZIndex = 51,
     }, WatermarkPill)
     local WmText = mk("TextLabel", {
         Size = UDim2.new(1, -38, 1, 0), Position = UDim2.fromOffset(32, 0),
-        BackgroundTransparency = 1, Text = "aqumae  |  " .. S.LocalPlayer.Name .. "  |  144fps  |  00:00:00",
-        Font = Enum.Font.MontserratMedium, TextSize = 11, TextColor3 = Color3.fromRGB(246, 240, 240),
+        BackgroundTransparency = 1, Text = "aqumae  |  " .. S.LocalPlayer.Name .. "  |  60fps  |  00:00:00",
+        Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Color3.fromRGB(246, 240, 240),
         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
     }, WatermarkPill)
 
     local WatermarkSub = mk("Frame", {
-        Position = UDim2.fromOffset(14, 45),
+        Position = UDim2.new(0, 14, 1, -42),
         Size = UDim2.fromOffset(268, 28),
         BackgroundColor3 = Color3.fromRGB(16, 13, 15),
         BackgroundTransparency = 0.18,
@@ -3986,7 +3988,7 @@ do (function()
     local WmSubText = mk("TextLabel", {
         Size = UDim2.new(1, -18, 0, 16), Position = UDim2.fromOffset(10, 2),
         BackgroundTransparency = 1, Text = "IDLE  •  0% Pollen  •  0/h",
-        Font = Enum.Font.MontserratSemiBold, TextSize = 10, TextColor3 = Color3.fromRGB(255, 212, 200),
+        Font = Enum.Font.GothamSemibold, TextSize = 10, TextColor3 = Color3.fromRGB(255, 212, 200),
         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
     }, WatermarkSub)
     local WmBarBg = mk("Frame", {
@@ -4045,13 +4047,13 @@ do (function()
     local NpTitle = mk("TextLabel", {
         Size = UDim2.new(1, -96, 0, 16), Position = UDim2.fromOffset(48, 6),
         BackgroundTransparency = 1, Text = tostring(E.Config.NowPlayingTrack or "Скорая помощь"),
-        Font = Enum.Font.MontserratBold, TextSize = 12, TextColor3 = Color3.fromRGB(250, 244, 244),
+        Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.fromRGB(250, 244, 244),
         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
     }, NowPlayPill)
     local NpSub = mk("TextLabel", {
         Size = UDim2.new(1, -96, 0, 13), Position = UDim2.fromOffset(48, 22),
         BackgroundTransparency = 1, Text = tostring(E.Config.NowPlayingArtist or "вышел покурить"),
-        Font = Enum.Font.MontserratMedium, TextSize = 10, TextColor3 = Color3.fromRGB(240, 140, 128),
+        Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = Color3.fromRGB(240, 140, 128),
         TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 51,
     }, NowPlayPill)
 
@@ -4099,10 +4101,12 @@ do (function()
         return bestName or "Скорая помощь"
     end
 
-    -- 60 FPS анимация эквалайзера и плавного прогресса трека
-    local npAnimT = 0
+    -- 60 FPS анимация эквалайзера, плавного прогресса трека и пассивный FPS-счётчик
+    local npAnimT, liveFps = 0, 60
     E.Janitor:Add(S.RunService.RenderStepped:Connect(function(dt)
-        if not E.Alive() or not NowPlayPill.Visible then return end
+        if not E.Alive() then return end
+        if dt > 0.001 then liveFps = math.floor(liveFps * 0.85 + (1 / dt) * 0.15) end
+        if not NowPlayPill.Visible then return end
         npAnimT = npAnimT + dt
         NpProgFill.Size = UDim2.new((npAnimT * 0.015) % 1, 0, 1, 0)
         for i, bar in ipairs(NpEqBars) do
@@ -4172,7 +4176,7 @@ do (function()
                     mk("UICorner", { CornerRadius = UDim.new(1, 0) }, bar)
                     local lbl = mk("TextLabel", {
                         Size = UDim2.new(1, -16, 1, 0), Position = UDim2.fromOffset(8, 0),
-                        BackgroundTransparency = 1, Text = txt, Font = Enum.Font.MontserratSemiBold,
+                        BackgroundTransparency = 1, Text = txt, Font = Enum.Font.GothamSemibold,
                         TextSize = 11, TextColor3 = Color3.fromRGB(255, 224, 214),
                         TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 52,
                     }, f)
@@ -5762,8 +5766,8 @@ do (function()
                 FootTopLbl.Text = string.format("POLLEN  %d%%", pct)
                 tw(FootBarFill, 0.25, { Size = UDim2.new(ratio, 0, 1, 0) })
 
-                -- Обновление Top-Left Watermark HUD (FPS, Ping, Time, Pollen/h)
-                local fps = math.max(1, math.floor(1 / math.max(0.001, S.RunService.RenderStepped:Wait())))
+                -- Обновление Bottom-Left Watermark HUD (пассивный FPS, Ping, Time, Pollen/h)
+                local fps = math.max(1, math.floor(liveFps or 60))
                 local pingMs = 0
                 pcall(function()
                     local st = game:GetService("Stats")
@@ -5844,8 +5848,8 @@ do (function()
     -- Cinematic Launch Splash -> Cascade HUD + Main Window Reveal
     E.Janitor:Spawn("LaunchSplash", function()
         local T = getTheme()
-        WatermarkPill.Position = UDim2.fromOffset(14, -44)
-        WatermarkSub.Position = UDim2.fromOffset(14, -44)
+        WatermarkPill.Position = UDim2.new(0, 14, 1, 20)
+        WatermarkSub.Position = UDim2.new(0, 14, 1, 56)
         ArrayListWrap.Position = UDim2.new(1, 250, 0, 12)
 
         local splash = mk("Frame", {
@@ -5868,14 +5872,14 @@ do (function()
         mk("TextLabel", {
             Size = UDim2.fromOffset(250, 26), Position = UDim2.fromOffset(88, 22),
             BackgroundTransparency = 1, Text = "aqumae dlc  " .. E.Version,
-            Font = Enum.Font.MontserratBold, TextSize = 19, TextColor3 = T.Text,
+            Font = Enum.Font.GothamBold, TextSize = 19, TextColor3 = T.Text,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 92,
         }, splash)
 
         local spSub = mk("TextLabel", {
             Size = UDim2.fromOffset(256, 16), Position = UDim2.fromOffset(88, 52),
             BackgroundTransparency = 1, Text = "Инициализация Guard • 2/200 регистров...",
-            Font = Enum.Font.MontserratMedium, TextSize = 11, TextColor3 = T.Muted,
+            Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = T.Muted,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 92,
         }, splash)
 
@@ -5914,15 +5918,15 @@ do (function()
         MainScale.Scale = 0.88
         MainWindow.Visible = true
         tw(MainScale, 0.36, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
-        -- Каскадный выезд Top-Left HUD, Top-Center Now Playing и Top-Right Neon ArrayList
-        tw(WatermarkPill, 0.38, { Position = UDim2.fromOffset(14, 10) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+        -- Каскадный выезд Bottom-Left HUD, Top-Center Now Playing и Top-Right Neon ArrayList
+        tw(WatermarkPill, 0.38, { Position = UDim2.new(0, 14, 1, -78) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         task.delay(0.06, function()
             if E.Alive() then
                 tw(NowPlayPill, 0.42, { Position = UDim2.new(0.5, 0, 0, 10) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             end
         end)
         task.delay(0.08, function()
-            if E.Alive() then tw(WatermarkSub, 0.38, { Position = UDim2.fromOffset(14, 45) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out) end
+            if E.Alive() then tw(WatermarkSub, 0.38, { Position = UDim2.new(0, 14, 1, -42) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out) end
         end)
         task.delay(0.12, function()
             if E.Alive() then
