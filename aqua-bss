@@ -1887,12 +1887,12 @@ do (function()
         return string.format("%02d:%02d:%02d", h, m, s)
     end
 
-    -- Автопроверка живого таймера Wealth Clock в Workspace.Toys
-    function E.Timers.CheckWealthClockLive()
+    -- Универсальная проверка таймера ЛЮБОЙ игрушки/бустера/диспенсера в Workspace.Toys
+    function E.Timers.CheckToy(toyName)
         local toys = E.Resolver.Get("Toys")
-        local wc = toys and toys:FindFirstChild("Wealth Clock")
-        if wc then
-            for _, d in ipairs(wc:GetDescendants()) do
+        local obj = toys and toys:FindFirstChild(toyName)
+        if obj then
+            for _, d in ipairs(obj:GetDescendants()) do
                 if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" then
                     local txt = d.Text:gsub("^%s+", ""):gsub("%s+$", "")
                     local h, m, s = string.match(txt, "(%d+):(%d+):(%d+)")
@@ -1910,6 +1910,36 @@ do (function()
             end
         end
         return true, 0, "ГОТОВ"
+    end
+
+    -- Проверка активных баффов игрока (PlayerGui.ScreenGui.TileGrid), чтобы не тратить Oil/Extract/Glitter/Stinger впустую!
+    function E.Timers.IsBuffActive(buffKey)
+        local lowKey = string.lower(tostring(buffKey or ""))
+        if lowKey == "" then return false end
+        local sg = S.PlayerGui and S.PlayerGui:FindFirstChild("ScreenGui")
+        local grid = sg and (sg:FindFirstChild("TileGrid") or sg:FindFirstChild("Buffs", true))
+        if not grid then return false end
+        for _, tile in ipairs(grid:GetChildren()) do
+            if tile:IsA("GuiObject") and tile.Visible then
+                if string.find(string.lower(tile.Name), lowKey, 1, true) then
+                    return true
+                end
+                for _, d in ipairs(tile:GetDescendants()) do
+                    if (d:IsA("TextLabel") or d:IsA("StringValue")) then
+                        local v = d:IsA("TextLabel") and d.Text or d.Value
+                        if type(v) == "string" and string.find(string.lower(v), lowKey, 1, true) then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    -- Автопроверка живого таймера Wealth Clock в Workspace.Toys
+    function E.Timers.CheckWealthClockLive()
+        return E.Timers.CheckToy("Wealth Clock")
     end
 
     function Farm.GetBossCDLeft(kind)
@@ -3615,34 +3645,54 @@ do (function()
         end
     end)
 
-    -- World Toys, Dispensers & Periodic Webhook Loop
+    -- World Toys, Dispensers & Consumables Loop (С ЖИВОЙ ПРОВЕРКОЙ ТАЙМИНГОВ И АКТИВНЫХ БАФФОВ!)
+    local TOY_RULES = {
+        { cfg = "AutoBlueBooster", key = "Toy_BB", toy = "Blue Field Booster",      iv = 60 },
+        { cfg = "AutoRedBooster",  key = "Toy_RB", toy = "Red Field Booster",       iv = 60 },
+        { cfg = "AutoMtnBooster",  key = "Toy_MB", toy = "Field Booster",           iv = 60 },
+        { cfg = "AutoWealthClock", key = "Toy_WC", toy = "Wealth Clock",            iv = 45 },
+        { cfg = "AutoHoneystorm",  key = "Toy_HS", toy = "Honeystorm",              iv = 90 },
+        { cfg = "AutoMeteor",      key = "Toy_MT", toy = "Mythic Meteor Shower",    iv = 90 },
+        { cfg = "AutoHoneyDisp",   key = "Toy_HD", toy = "Honey Dispenser",         iv = 45 },
+        { cfg = "AutoBlueDisp",    key = "Toy_BD", toy = "Blueberry Dispenser",     iv = 45 },
+        { cfg = "AutoRedDisp",     key = "Toy_RD", toy = "Strawberry Dispenser",    iv = 45 },
+        { cfg = "AutoTreatDisp",   key = "Toy_TD", toy = "Treat Dispenser",         iv = 45 },
+        { cfg = "AutoGlueDisp",    key = "Toy_GD", toy = "Glue Dispenser",          iv = 60 },
+        { cfg = "AutoCocoDisp",    key = "Toy_CD", toy = "Coconut Dispenser",       iv = 60 },
+        { cfg = "AutoAntPass",     key = "Toy_AP", toy = "Free Ant Pass Dispenser", iv = 90 },
+    }
+    local BUFF_RULES = {
+        { cfg = "AutoGumdrops",    key = "B_Gum", item = "Gumdrops",       buff = nil,              iv = 3.2 },
+        { cfg = "AutoStinger",     key = "B_Stg", item = "Stinger",        buff = "stinger",        iv = 32  },
+        { cfg = "AutoGlitter",     key = "B_Glt", item = "Glitter",        buff = "glitter",        iv = 905 },
+        { cfg = "AutoCloudVial",   key = "B_Cld", item = "Cloud Vial",     buff = "cloud",          iv = 185 },
+        { cfg = "AutoOil",         key = "B_Oil", item = "Oil",            buff = "oil",            iv = 605 },
+        { cfg = "AutoEnzymes",     key = "B_Enz", item = "Enzymes",        buff = "enzymes",        iv = 605 },
+        { cfg = "AutoTropDrink",   key = "B_Trp", item = "Tropical Drink", buff = "tropical drink", iv = 605 },
+        { cfg = "AutoRedExtract",  key = "B_REx", item = "Red Extract",    buff = "red extract",    iv = 605 },
+        { cfg = "AutoBlueExtract", key = "B_BEx", item = "Blue Extract",   buff = "blue extract",   iv = 605 },
+    }
+
     E.Janitor:Spawn("WorldToysLoop", function()
         local lastHook = os.clock()
         while E.Alive() do
             pcall(function()
-                if E.Config.AutoBlueBooster then E.Remotes.Fire("ToyEvent", 120, "Toy_BB", "Blue Field Booster") end
-                if E.Config.AutoRedBooster then E.Remotes.Fire("ToyEvent", 120, "Toy_RB", "Red Field Booster") end
-                if E.Config.AutoMtnBooster then E.Remotes.Fire("ToyEvent", 120, "Toy_MB", "Field Booster") end
-                if E.Config.AutoWealthClock then E.Remotes.Fire("ToyEvent", 60, "Toy_WC", "Wealth Clock") end
-                if E.Config.AutoHoneystorm then E.Remotes.Fire("ToyEvent", 180, "Toy_HS", "Honeystorm") end
-                if E.Config.AutoMeteor then E.Remotes.Fire("ToyEvent", 180, "Toy_MT", "Mythic Meteor Shower") end
-                if E.Config.AutoHoneyDisp then E.Remotes.Fire("ToyEvent", 65, "Toy_HD", "Honey Dispenser") end
-                if E.Config.AutoBlueDisp then E.Remotes.Fire("ToyEvent", 65, "Toy_BD", "Blueberry Dispenser") end
-                if E.Config.AutoRedDisp then E.Remotes.Fire("ToyEvent", 65, "Toy_RD", "Strawberry Dispenser") end
-                if E.Config.AutoTreatDisp then E.Remotes.Fire("ToyEvent", 65, "Toy_TD", "Treat Dispenser") end
-                if E.Config.AutoGlueDisp then E.Remotes.Fire("ToyEvent", 90, "Toy_GD", "Glue Dispenser") end
-                if E.Config.AutoCocoDisp then E.Remotes.Fire("ToyEvent", 90, "Toy_CD", "Coconut Dispenser") end
-                if E.Config.AutoAntPass then E.Remotes.Fire("ToyEvent", 120, "Toy_AP", "Free Ant Pass Dispenser") end
+                for _, r in ipairs(TOY_RULES) do
+                    if E.Config[r.cfg] then
+                        local ready = E.Timers.CheckToy(r.toy)
+                        if ready then
+                            E.Remotes.Fire("ToyEvent", r.iv, r.key, r.toy)
+                        end
+                    end
+                end
                 if Farm.State == "Collect" then
-                    if E.Config.AutoGumdrops then E.Remotes.Fire("PlayerActivesCommand", 3.2, "B_Gum", { Name = "Gumdrops" }) end
-                    if E.Config.AutoStinger then E.Remotes.Fire("PlayerActivesCommand", 32, "B_Stg", { Name = "Stinger" }) end
-                    if E.Config.AutoGlitter then E.Remotes.Fire("PlayerActivesCommand", 905, "B_Glt", { Name = "Glitter" }) end
-                    if E.Config.AutoCloudVial then E.Remotes.Fire("PlayerActivesCommand", 185, "B_Cld", { Name = "Cloud Vial" }) end
-                    if E.Config.AutoOil then E.Remotes.Fire("PlayerActivesCommand", 605, "B_Oil", { Name = "Oil" }) end
-                    if E.Config.AutoEnzymes then E.Remotes.Fire("PlayerActivesCommand", 605, "B_Enz", { Name = "Enzymes" }) end
-                    if E.Config.AutoTropDrink then E.Remotes.Fire("PlayerActivesCommand", 605, "B_Trp", { Name = "Tropical Drink" }) end
-                    if E.Config.AutoRedExtract then E.Remotes.Fire("PlayerActivesCommand", 605, "B_REx", { Name = "Red Extract" }) end
-                    if E.Config.AutoBlueExtract then E.Remotes.Fire("PlayerActivesCommand", 605, "B_BEx", { Name = "Blue Extract" }) end
+                    for _, b in ipairs(BUFF_RULES) do
+                        if E.Config[b.cfg] then
+                            if not b.buff or not E.Timers.IsBuffActive(b.buff) then
+                                E.Remotes.Fire("PlayerActivesCommand", b.iv, b.key, { Name = b.item })
+                            end
+                        end
+                    end
                 end
                 local hookIv = math.clamp(tonumber(E.Config.WebhookIntervalMin) or 30, 5, 120) * 60
                 if E.Config.WebhookUrl ~= "" and (os.clock() - lastHook) >= hookIv then
