@@ -3836,7 +3836,7 @@ do (function()
         Size = UDim2.new(1, 0, 0, 34),
         Position = UDim2.new(0, 0, 0.5, -26),
         BackgroundTransparency = 1,
-        Text = "aqumae dlc " .. E.Version .. "  •  AFK POWER SAVE",
+        Text = "aqumae dlc  •  AFK POWER SAVE",
         Font = Enum.Font.GothamBold,
         TextSize = 18,
         TextColor3 = Color3.fromRGB(160, 215, 255),
@@ -5178,7 +5178,16 @@ do (function()
     do (function()
         local p = Pages.FARM
         AddSection(p, "Быстрые пресеты", "Blue Hive • Грибы Pro • Полная синергия")
-        AddButton(p, "★ ПРИМЕНИТЬ ОПТИМАЛЬНЫЙ BLUE HIVE ПРЕСЕТ", true, function()
+        AddButton(p, "⚙ ПРИМЕНИТЬ КФГ (BLUE + ТИКЕТЫ / STAR TREAT)", true, function()
+            for k, v in pairs(E.DefaultConfig) do
+                if k ~= "AutoFarm" and k ~= "AutoDig" and k ~= "WebhookUrl" and k ~= "BgTheme" and k ~= "CustomBgSource" then
+                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
+                end
+            end
+            E.SaveConfig(); refreshAllControls()
+            E.Notify("КФГ (Blue + Тикеты) применён и сохранён!")
+        end)
+        AddButton(p, "★ ПРИМЕНИТЬ ОПТИМАЛЬНЫЙ BLUE HIVE ПРЕСЕТ", false, function()
             for k, v in pairs(E.DefaultConfig) do
                 if k ~= "AutoFarm" and k ~= "AutoDig" and k ~= "WebhookUrl" and k ~= "BgTheme" and k ~= "CustomBgSource" then
                     E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
@@ -6031,7 +6040,7 @@ do (function()
 
         mk("TextLabel", {
             Size = UDim2.fromOffset(250, 26), Position = UDim2.fromOffset(88, 22),
-            BackgroundTransparency = 1, Text = "aqumae dlc  " .. E.Version,
+            BackgroundTransparency = 1, Text = "aqumae dlc",
             Font = Enum.Font.GothamBold, TextSize = 19, TextColor3 = T.Text,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 92,
         }, splash)
@@ -6094,6 +6103,6 @@ do (function()
             end
         end)
         selectTab("FARM")
-        E.Notify("aqumae dlc " .. E.Version .. " защищён и готов! (F1 Фарм)")
+        E.Notify("aqumae dlc защищён и готов! (F1 Фарм)")
     end)
 end)() end
