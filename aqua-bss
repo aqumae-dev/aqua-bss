@@ -223,14 +223,14 @@ do (function()
 
     local DEFAULT_SLOTS = {
         { enabled = true,  planter = "Tacky",        field = "Pine Tree Forest" },
-        { enabled = true,  planter = "Plastic",      field = "Blue Flower Field" },
-        { enabled = true,  planter = "Paper",        field = "Bamboo Field" },
-        { enabled = false, planter = "Blue Clay",    field = "Pine Tree Forest" },
-        { enabled = false, planter = "Candy",        field = "Strawberry Field" },
+        { enabled = true,  planter = "Blue Clay",    field = "Blue Flower Field" },
+        { enabled = true,  planter = "Ticket",       field = "Bamboo Field" },
+        { enabled = false, planter = "Hydroponic",   field = "Pine Tree Forest" },
+        { enabled = false, planter = "Plastic",      field = "Bamboo Field" },
+        { enabled = false, planter = "Paper",        field = "Pine Tree Forest" },
         { enabled = false, planter = "Pesticide",    field = "Bamboo Field" },
-        { enabled = false, planter = "Hydroponic",   field = "Stump Field" },
-        { enabled = false, planter = "Heat-Treated", field = "Pepper Patch" },
-        { enabled = false, planter = "Petal",        field = "Coconut Field" },
+        { enabled = false, planter = "Candy",        field = "Pine Tree Forest" },
+        { enabled = false, planter = "Petal",        field = "Pine Tree Forest" },
     }
 
     function E.CloneSlots(src)
@@ -259,7 +259,7 @@ do (function()
         FarmUnderBalloon = true,
         Humanizer = false,
         BalloonReturn = true,
-        BalloonMinutes = 18,
+        BalloonMinutes = 15,
         AutoMaskSwap = false,
         PreciseTargets = false,
         StepFlames = false,
@@ -272,7 +272,7 @@ do (function()
         PlanterSlots = E.CloneSlots(DEFAULT_SLOTS),
 
         AutoLoot = true,
-        LootRadius = 54,
+        LootRadius = 62,
         CollectTokens = true,
         PrioritizeRareTokens = true,
         CatchCoconuts = true,
@@ -283,7 +283,7 @@ do (function()
         CollectFuzzBombs = true,
 
         AutoBugRun = true,
-        BugRunIntervalMin = 20,
+        BugRunIntervalMin = 15,
         KillWerewolf = true,
         KillSpider = true,
         KillMantis = true,
@@ -304,7 +304,7 @@ do (function()
         LastTunnelBearAt = 0,
         LastKingBeetleAt = 0,
         MobKillWaitSec = 15,
-        MobLootWaitSec = 9,
+        MobLootWaitSec = 10,
 
         AutoSprouts = true,
         AutoPuffshrooms = true,
@@ -314,11 +314,11 @@ do (function()
         LootAfterSprout = true,
         LootAfterVicious = true,
         LootAfterBugRun = true,
-        EventLootSec = 10,
-        EventLootRadius = 58,
+        EventLootSec = 12,
+        EventLootRadius = 62,
 
         ConvertAt = 95,
-        ConvertWaitSec = 3,
+        ConvertWaitSec = 2,
         WaitHiveBalloon = true,
         UseConvertersInField = true,
         AutoMicro = false,
@@ -339,7 +339,7 @@ do (function()
         AutoRedDisp = false,
         AutoTreatDisp = true,
         AutoGlueDisp = true,
-        AutoCocoDisp = false,
+        AutoCocoDisp = true,
         AutoAntPass = false,
         AutoGumdrops = false,
         AutoStinger = false,
@@ -353,11 +353,11 @@ do (function()
 
         EnableSpeed = true,
         AutoOptimalSpeed = true,
-        WalkSpeed = 74,
+        WalkSpeed = 80,
         EnableJump = false,
         JumpPower = 70,
         DirectLowFly = true,
-        FlySpeed = 98,
+        FlySpeed = 112,
         SkyHeight = 14,
 
         MobDodge = true,
