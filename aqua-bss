@@ -1,5 +1,5 @@
 -- // =========================================================================
--- // aqumae dlc v8.0  |  Google-Grade Modular Architecture • Maximum Protection
+-- // aqumae dlc v9.0  |  Google-Grade Modular Architecture • Maximum Protection
 -- // Zero-Overflow Scope (<10 Top Locals) • Self-Healing Guard • Dual-Engine Fly
 -- // =========================================================================
 
@@ -294,6 +294,7 @@ do (function()
         KillCocoCrab = false,
         CrabSkyHeight = 24,
         AutoWealthClockRun = true,
+        AutoMemoryMatch = true,
         KillTunnelBear = true,
         KillKingBeetle = true,
         GiftedViciousCD = false,
@@ -368,20 +369,40 @@ do (function()
         WebhookUrl = "",
         WebhookIntervalMin = 30,
 
-        BgTheme = "ObsidianCoral",
-        LiveBgPreset = "MinimalGlass",
+        BgTheme = "WinterObsidian",
+        LiveBgPreset = "WinterSnow",
+        WinterDecor = true,
+        WinterSnow = true,
+        ActivePreset = "DEFAULT_BLUE",
+        WindowPosX = 0,
+        WindowPosY = 0,
+        CollapsedSections = {},
         NowPlayingTrack = "Скорая помощь",
         NowPlayingArtist = "вышел покурить",
         CustomBgSource = "",
         SpriteCols = 1,
         SpriteRows = 1,
         GifFps = 12,
-        BgOpacity = 0.12,
+        BgOpacity = 0.10,
     }
+
+    local function cloneTableShallow(t)
+        local out = {}
+        if type(t) == "table" then
+            for k, v in pairs(t) do out[k] = v end
+        end
+        return out
+    end
 
     E.Config = {}
     for k, v in pairs(E.DefaultConfig) do
-        E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
+        if k == "PlanterSlots" then
+            E.Config[k] = E.CloneSlots(v)
+        elseif k == "CollapsedSections" then
+            E.Config[k] = cloneTableShallow(v)
+        else
+            E.Config[k] = v
+        end
     end
 
     function E.SaveConfig()
@@ -400,6 +421,8 @@ do (function()
         for k, defVal in pairs(E.DefaultConfig) do
             if k == "PlanterSlots" and type(dec[k]) == "table" then
                 E.Config.PlanterSlots = E.CloneSlots(dec[k])
+            elseif k == "CollapsedSections" and type(dec[k]) == "table" then
+                E.Config.CollapsedSections = cloneTableShallow(dec[k])
             elseif k ~= "AutoFarm" and k ~= "AutoDig" and k ~= "BlackScreenAFK"
                 and dec[k] ~= nil and type(dec[k]) == type(defVal) then
                 E.Config[k] = dec[k]
@@ -408,6 +431,177 @@ do (function()
     end
 
     E.LoadConfig()
+
+    E.UI = { RefreshAll = function() end }
+
+    -- Единый хук применения пресетов (обновляет состояние, конфиг, поле/паттерн и UI)
+    function E.ApplyPreset(presetId)
+        local id = tostring(presetId or "DEFAULT_BLUE")
+        local keepKeys = {
+            AutoFarm = true, AutoDig = true, BlackScreenAFK = true,
+            WebhookUrl = true, BgTheme = true, LiveBgPreset = true,
+            WinterDecor = true, WinterSnow = true, CustomBgSource = true,
+            WindowPosX = true, WindowPosY = true, CollapsedSections = true,
+            BgOpacity = true, NowPlayingTrack = true, NowPlayingArtist = true,
+        }
+
+        local notifyMsg = nil
+        if id == "DEFAULT_BLUE" then
+            for k, v in pairs(E.DefaultConfig) do
+                if not keepKeys[k] then
+                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
+                end
+            end
+            notifyMsg = "⚙ КФГ (Blue + Тикеты / Star Treat) применён!"
+        elseif id == "BLUE_HIVE" then
+            for k, v in pairs(E.DefaultConfig) do
+                if not keepKeys[k] then
+                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
+                end
+            end
+            E.Config.SelectedField = "Pine Tree Forest"
+            E.Config.FarmPattern = "Pine Tree Kettle (Blue)"
+            E.Config.FarmUnderClouds = true
+            E.Config.FarmUnderBalloon = true
+            E.Config.BalloonReturn = true
+            E.Config.WaitHiveBalloon = true
+            E.Config.AutoBlueBooster = true
+            E.Config.AutoBlueDisp = true
+            E.Config.PopBubbles = true
+            notifyMsg = "★ Оптимальный Blue Hive пресет применён!"
+        elseif id == "PUFFSHROOM_PRO" then
+            E.Config.AutoPuffshrooms = true
+            E.Config.LootAfterPuffshroom = true
+            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
+            E.Config.AutoSprinkler = true
+            E.Config.AutoOptimalSpeed = true
+            E.Config.DirectLowFly = true
+            E.Config.AutoLoot = true
+            E.Config.PrioritizeRareTokens = true
+            E.Config.UseConvertersInField = true
+            E.Config.EventLootSec = 10
+            E.Config.EventLootRadius = 58
+            notifyMsg = "🍄 Режим Puffshroom Pro активирован!"
+        elseif id == "MAX_TICKETS" then
+            E.Config.AutoWealthClock = true
+            E.Config.AutoWealthClockRun = true
+            E.Config.AutoMemoryMatch = true
+            E.Config.AutoHoneystorm = true
+            E.Config.AutoBugRun = true
+            E.Config.BugRunIntervalMin = 10
+            E.Config.KillWerewolf = true
+            E.Config.KillSpider = true
+            E.Config.KillMantis = true
+            E.Config.KillScorpion = true
+            E.Config.KillRhino = true
+            E.Config.KillLadybug = true
+            E.Config.KillCocoCrab = true
+            E.Config.LootAfterBugRun = true
+            E.Config.AutoSprouts = true
+            E.Config.LootAfterSprout = true
+            E.Config.AutoPuffshrooms = true
+            E.Config.LootAfterPuffshroom = true
+            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
+            E.Config.AutoLoot = true
+            E.Config.PrioritizeRareTokens = true
+            E.Config.CollectLeaves = true
+            E.Config.CollectSparkles = true
+            E.Config.CollectFireflies = true
+            E.Config.AutoOptimalSpeed = true
+            E.Config.DirectLowFly = true
+            notifyMsg = "🎫 Пресет MAX TICKETS активирован!"
+        elseif id == "HONEY_BLUEBERRY" then
+            E.Config.SelectedField = "Pine Tree Forest"
+            E.Config.FarmPattern = "Pine Tree Kettle (Blue)"
+            E.Config.FarmUnderClouds = true
+            E.Config.FarmUnderBalloon = true
+            E.Config.StandInMarks = true
+            E.Config.AutoSprinkler = true
+            E.Config.BalloonReturn = true
+            E.Config.BalloonMinutes = 15
+            E.Config.StepFlames = false
+            E.Config.PreciseTargets = false
+            E.Config.ConvertAt = 95
+            E.Config.WaitHiveBalloon = true
+            E.Config.UseConvertersInField = true
+            E.Config.AutoHoneysuckle = true
+            E.Config.AutoCoconut = true
+            E.Config.AutoMicro = false
+            E.Config.AutoClaimHive = true
+            E.Config.AutoPlanters = true
+            E.Config.PlanterHarvestMode = "100% Full"
+            E.Config.PlanterLootSweep = true
+            E.Config.PlanterSlots = E.CloneSlots({
+                { enabled = true,  planter = "Blue Clay",  field = "Pine Tree Forest" },
+                { enabled = true,  planter = "Tacky",      field = "Blue Flower Field" },
+                { enabled = true,  planter = "Hydroponic", field = "Bamboo Field" },
+                { enabled = false, planter = "Ticket",     field = "Pine Tree Forest" },
+                { enabled = false, planter = "Plastic",    field = "Blue Flower Field" },
+                { enabled = false, planter = "Paper",      field = "Pine Tree Forest" },
+                { enabled = false, planter = "Pesticide",  field = "Bamboo Field" },
+                { enabled = false, planter = "Candy",      field = "Pine Tree Forest" },
+                { enabled = false, planter = "Petal",      field = "Pine Tree Forest" },
+            })
+            E.Config.AutoLoot = true
+            E.Config.LootRadius = 65
+            E.Config.CollectTokens = true
+            E.Config.PrioritizeRareTokens = true
+            E.Config.PopBubbles = true
+            E.Config.CatchCoconuts = true
+            E.Config.CollectLeaves = true
+            E.Config.CollectSparkles = true
+            E.Config.CollectFireflies = true
+            E.Config.CollectFuzzBombs = true
+            E.Config.AutoBugRun = true
+            E.Config.BugRunIntervalMin = 15
+            E.Config.KillRhino = true
+            E.Config.KillMantis = true
+            E.Config.KillWerewolf = true
+            E.Config.KillSpider = true
+            E.Config.KillScorpion = true
+            E.Config.KillLadybug = false
+            E.Config.KillMondo = false
+            E.Config.KillCocoCrab = false
+            E.Config.KillKingBeetle = true
+            E.Config.KillTunnelBear = true
+            E.Config.LootAfterBugRun = true
+            E.Config.AutoSprouts = true
+            E.Config.LootAfterSprout = true
+            E.Config.AutoPuffshrooms = true
+            E.Config.LootAfterPuffshroom = true
+            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
+            E.Config.AutoVicious = false
+            E.Config.EventLootSec = 12
+            E.Config.EventLootRadius = 65
+            E.Config.AutoBlueBooster = true
+            E.Config.AutoRedBooster = false
+            E.Config.AutoMtnBooster = false
+            E.Config.AutoBlueDisp = true
+            E.Config.AutoRedDisp = false
+            E.Config.AutoHoneyDisp = true
+            E.Config.AutoHoneystorm = true
+            E.Config.AutoWealthClock = true
+            E.Config.AutoTreatDisp = true
+            E.Config.AutoGlueDisp = true
+            E.Config.AutoCocoDisp = true
+            E.Config.EnableSpeed = true
+            E.Config.AutoOptimalSpeed = true
+            E.Config.DirectLowFly = true
+            notifyMsg = "🫐 Пресет HONEY + BLUEBERRY применён и сохранён!"
+        else
+            return false
+        end
+
+        E.Config.ActivePreset = id
+        E.Farm.StepIdx = 0
+        if E.Config.AutoFarm then E.Farm.State = "GoField" end
+        E.SaveConfig()
+        if E.UI and type(E.UI.RefreshAll) == "function" then
+            pcall(E.UI.RefreshAll)
+        end
+        if notifyMsg then E.Notify(notifyMsg) end
+        return true
+    end
 
     -- Anti-AFK Защита
     E.Janitor:Add(S.LocalPlayer.Idled:Connect(function()
@@ -826,7 +1020,7 @@ do (function()
 
     -- Сверхточный сборщик токенов/пузырей: hum:MoveTo (не перебивается ControlModule!) + гашение заноса по оси + мгновенный выход
     function Mover.CollectTarget(part, timeout, force)
-        if not E.Alive() or (not force and not E.Config.AutoFarm) or not part or not part.Parent then return false end
+        if not E.Alive() or (not force and not E.Config.AutoFarm) or not part or not part.Parent or not part:IsA("BasePart") then return false end
         local _, hrp, hum = Mover.GetChar()
         if not hrp or not hum or hum.Health <= 0 then return false end
 
@@ -1476,6 +1670,7 @@ do (function()
     end
 
     function E.EquipMask(maskName)
+        if type(maskName) ~= "string" or maskName == "" then return false end
         return E.Remotes.Fire("ItemPackageEvent", 1.5, "Mask_" .. maskName, "Equip", { Type = maskName, Category = "Accessory" })
     end
 
@@ -1718,17 +1913,8 @@ do (function()
     end
 
     local function isMobKeyStillReady(mobKey)
-        local folder = E.Resolver.Get("MonsterSpawners")
-        if not folder then return false end
-        local lowKey = string.lower(tostring(mobKey or ""))
-        for _, sp in ipairs(folder:GetChildren()) do
-            if string.find(string.lower(sp.Name), lowKey, 1, true) then
-                if extractSpawnerTimer(sp) then return true end
-            end
-        end
-        return false
+        return E.Timers.IsMobReady(mobKey)
     end
-    E.Timers.IsMobReady = isMobKeyStillReady
 
     function Farm.RunBugRun(manual)
         local readyList = E.Timers.GetReadyBugFields()
@@ -1958,6 +2144,8 @@ do (function()
                     if m.key == "Tunnel Bear" and not m.ready and m.text ~= "—" then
                         local h, mn, sc = string.match(m.text, "(%d+):(%d+):(%d+)")
                         if h and mn and sc then return tonumber(h) * 3600 + tonumber(mn) * 60 + tonumber(sc) end
+                        local mm, ss = string.match(m.text, "(%d+):(%d+)")
+                        if mm and ss then return tonumber(mm) * 60 + tonumber(ss) end
                     end
                 end
             end
@@ -1970,6 +2158,8 @@ do (function()
                     if m.key == "King Beetle" and not m.ready and m.text ~= "—" then
                         local h, mn, sc = string.match(m.text, "(%d+):(%d+):(%d+)")
                         if h and mn and sc then return tonumber(h) * 3600 + tonumber(mn) * 60 + tonumber(sc) end
+                        local mm, ss = string.match(m.text, "(%d+):(%d+)")
+                        if mm and ss then return tonumber(mm) * 60 + tonumber(ss) end
                     end
                 end
             end
@@ -2046,6 +2236,191 @@ do (function()
         E.SaveConfig()
         E.Notify("⏰ Wealth Clock собран! Следующий через " .. tostring(E.Config.WealthClockCDMin) .. " мин")
         return true
+    end
+
+    -- 1.5) AUTO MEMORY MATCH (Все 4 автомата: Extreme, Night, Mega, обычный)
+    local MM_TOYS = {
+        { name = "Extreme Memory Match", pos = Vector3.new(-428, 70, -104) },
+        { name = "Night Memory Match",   pos = Vector3.new(-15, 312, -268) },
+        { name = "Mega Memory Match",    pos = Vector3.new(-445, 70, 50)   },
+        { name = "Memory Match",         pos = Vector3.new(136, 70, -108)  },
+    }
+
+    local function isMemoryMatchReady(toyObj, toyName)
+        if not toyObj then return false end
+        local ready = E.Timers.CheckToy(toyName)
+        if not ready then return false end
+        for _, d in ipairs(toyObj:GetDescendants()) do
+            if d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" then
+                local low = string.lower(d.Text)
+                if string.find(low, "night only", 1, true) or string.find(low, "wait", 1, true) then
+                    return false
+                end
+            end
+        end
+        return true
+    end
+
+    local function findMemoryMatchBoard()
+        local pg = S.PlayerGui
+        if not pg then return nil, nil end
+        local mm = pg:FindFirstChild("MemoryMatch", true)
+        local root = mm
+        if not root then
+            for _, g in ipairs(pg:GetDescendants()) do
+                if g:IsA("Frame") and g.Visible and string.find(string.lower(g.Name), "memory", 1, true) then
+                    root = g; break
+                end
+            end
+        end
+        if not root or (root:IsA("GuiObject") and not root.Visible) then return nil, nil end
+        local cards = {}
+        for _, d in ipairs(root:GetDescendants()) do
+            if (d:IsA("ImageButton") or d:IsA("TextButton")) and d.Visible then
+                if d.AbsoluteSize.X >= 32 and d.AbsoluteSize.Y >= 32 and d.AbsoluteSize.X <= 220 then
+                    table.insert(cards, d)
+                end
+            end
+        end
+        if #cards < 6 then return nil, nil end
+        return root, cards
+    end
+
+    local function clickGuiBtn(btn)
+        if not btn or not btn.Parent then return end
+        if type(firesignal) == "function" then
+            local ok = pcall(function() firesignal(btn.MouseButton1Click) end)
+            if ok then return end
+        end
+        if S.VirtualInputManager then
+            pcall(function()
+                local inset = S.GuiService:GetGuiInset()
+                local cx = btn.AbsolutePosition.X + btn.AbsoluteSize.X * 0.5 + inset.X
+                local cy = btn.AbsolutePosition.Y + btn.AbsoluteSize.Y * 0.5 + inset.Y
+                S.VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+                task.wait(0.05)
+                S.VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+            end)
+        end
+    end
+
+    local function readCardSig(btn)
+        if not btn or not btn.Parent then return nil end
+        local parts = {}
+        if btn:IsA("ImageButton") and type(btn.Image) == "string" and btn.Image ~= "" then
+            table.insert(parts, btn.Image)
+        end
+        for _, d in ipairs(btn:GetDescendants()) do
+            if d:IsA("ImageLabel") and d.Visible and type(d.Image) == "string" and d.Image ~= "" then
+                table.insert(parts, d.Image)
+            elseif d:IsA("TextLabel") and d.Visible and type(d.Text) == "string" then
+                local t = d.Text:gsub("^%s+", ""):gsub("%s+$", "")
+                if t ~= "" and t ~= "?" then table.insert(parts, t) end
+            end
+        end
+        if #parts == 0 then return nil end
+        return table.concat(parts, "|")
+    end
+
+    function Farm.RunMemoryMatch(manual)
+        if not manual and not E.Config.AutoMemoryMatch then return false end
+        if not manual and (os.clock() - (Farm.LastMMCheck or 0)) < 60 then return false end
+        Farm.LastMMCheck = os.clock()
+
+        local _, hrp, hum = E.Mover.GetChar()
+        if not hrp or not hum or hum.Health <= 0 then return false end
+        local toys = E.Resolver.Get("Toys")
+        if not toys then return false end
+
+        local playedAny = false
+        for _, mmInfo in ipairs(MM_TOYS) do
+            if not E.Alive() or (not manual and not E.Config.AutoFarm) then break end
+            local toyObj = toys:FindFirstChild(mmInfo.name)
+            if isMemoryMatchReady(toyObj, mmInfo.name) then
+                local targetPos = mmInfo.pos
+                local pp = (toyObj:IsA("BasePart") and toyObj) or toyObj:FindFirstChildWhichIsA("BasePart", true)
+                if pp and pp.Parent then targetPos = pp.Position + Vector3.new(0, 2, -4) end
+
+                Farm.State = "MEMORY MATCH"
+                E.Notify("🃏 Лечу к " .. mmInfo.name .. "...")
+                if E.Mover.SkyDropTo(targetPos, true) then
+                    E.Mover.WalkTo(targetPos, 3.0, 4.5, true)
+                    E.Mover.StopWalk()
+                    task.wait(0.25)
+
+                    E.Remotes.Fire("ToyEvent", 1.0, "Toy_MM_" .. mmInfo.name, mmInfo.name)
+                    if S.VirtualInputManager then
+                        for _ = 1, 2 do
+                            pcall(function()
+                                S.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                                task.wait(0.08)
+                                S.VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                            end)
+                            task.wait(0.35)
+                        end
+                    end
+
+                    local board, cards
+                    for _ = 1, 12 do
+                        board, cards = findMemoryMatchBoard()
+                        if board and cards then break end
+                        task.wait(0.25)
+                    end
+
+                    if board and cards then
+                        playedAny = true
+                        local seen, matched, tried = {}, {}, {}
+                        local function nextUnknown()
+                            for i = 1, #cards do
+                                if not matched[i] and not tried[i] then return i end
+                            end
+                            for i = 1, #cards do
+                                if not matched[i] then return i end
+                            end
+                            return nil
+                        end
+
+                        for _ = 1, 14 do
+                            local bNow = findMemoryMatchBoard()
+                            if not bNow then break end
+                            local idxA = nextUnknown()
+                            if not idxA then break end
+
+                            tried[idxA] = true
+                            clickGuiBtn(cards[idxA])
+                            task.wait(0.45)
+                            local sigA = readCardSig(cards[idxA])
+
+                            local matchIdx = sigA and seen[sigA] or nil
+                            if matchIdx and matchIdx ~= idxA and not matched[matchIdx] then
+                                clickGuiBtn(cards[matchIdx])
+                                task.wait(0.55)
+                                matched[idxA] = true
+                                matched[matchIdx] = true
+                            else
+                                if sigA then seen[sigA] = idxA end
+                                local idxB = nextUnknown()
+                                if not idxB then break end
+                                tried[idxB] = true
+                                clickGuiBtn(cards[idxB])
+                                task.wait(0.55)
+                                local sigB = readCardSig(cards[idxB])
+                                if sigA and sigB and sigA == sigB then
+                                    matched[idxA] = true
+                                    matched[idxB] = true
+                                elseif sigB and not seen[sigB] then
+                                    seen[sigB] = idxB
+                                end
+                            end
+                            task.wait(0.25)
+                        end
+                        E.Notify("🃏 " .. mmInfo.name .. " завершён!")
+                        task.wait(0.5)
+                    end
+                end
+            end
+        end
+        return playedAny
     end
 
     -- 2) TUNNEL BEAR (48ч / 40ч 48м с Gifted Vicious + безопасный проход по туннелю + авто-лут)
@@ -2223,6 +2598,10 @@ do (function()
             E.Guard.Call("WealthClock", Farm.RunWealthClock, false)
             ran = true
         end
+        if E.Alive() and E.Config.AutoFarm and E.Config.AutoMemoryMatch then
+            local okMM, didMM = E.Guard.Call("MemoryMatch", Farm.RunMemoryMatch, false)
+            if okMM and didMM then ran = true end
+        end
         if E.Alive() and E.Config.AutoFarm and E.Config.KillKingBeetle and Farm.GetBossCDLeft("KingBeetle") <= 0 then
             E.Guard.Call("KingBeetle", Farm.RunKingBeetle, false)
             ran = true
@@ -2244,7 +2623,7 @@ do (function()
         if raw == "" then raw = tostring(pl.Name or "") end
         for _, pt in ipairs(E.PLANTER_TYPES) do
             if string.find(string.lower(raw), string.lower(pt), 1, true) then
-                return pt .. " Planter"
+                return string.find(pt, "Planter", 1, true) and pt or (pt .. " Planter")
             end
         end
         for _, d in ipairs(pl:GetDescendants()) do
@@ -2252,7 +2631,7 @@ do (function()
                 local low = string.lower(d.Text)
                 for _, pt in ipairs(E.PLANTER_TYPES) do
                     if string.find(low, string.lower(pt), 1, true) then
-                        return pt .. " Planter"
+                        return string.find(pt, "Planter", 1, true) and pt or (pt .. " Planter")
                     end
                 end
             end
@@ -2277,7 +2656,7 @@ do (function()
                 isMine = true
             end
             if isMine then
-                local pp = (pl:IsA("BasePart") and pl) or pl.PrimaryPart or pl:FindFirstChildWhichIsA("BasePart", true)
+                local pp = (pl:IsA("BasePart") and pl) or (pl:IsA("Model") and pl.PrimaryPart) or pl:FindFirstChildWhichIsA("BasePart", true)
                 local pctVal = pl:FindFirstChild("Growth") or pl:FindFirstChild("Progress") or pl:FindFirstChild("Percent")
                 local pct = tonumber(pl:GetAttribute("Growth") or pl:GetAttribute("Progress") or pl:GetAttribute("Percent"))
                     or (pctVal and tonumber(pctVal.Value)) or nil
@@ -3181,7 +3560,7 @@ do (function()
                 E.Remotes.Fire("PlayerHiveCommand", 1.2, "MakeHoney", "ToggleHoneyMaking")
             end
 
-            local lastPol, lastHoney, lastProgress = pCheck, hCheck0, os.clock()
+            local lastPol, lastHoney, lastProgress, stallRetries = pCheck, hCheck0, os.clock(), 0
             local deadline = os.clock() + 150
             while E.Alive() and E.Config.AutoFarm and os.clock() < deadline do
                 local _, hPos, humCheck = E.Mover.GetChar()
@@ -3194,9 +3573,10 @@ do (function()
                     if not (E.Config.WaitHiveBalloon and hasMyHiveBalloon()) then break end
                 end
                 if pNow < lastPol or honeyNow > lastHoney then
-                    lastPol = pNow; lastHoney = honeyNow; lastProgress = os.clock()
+                    lastPol = pNow; lastHoney = honeyNow; lastProgress = os.clock(); stallRetries = 0
                 elseif (os.clock() - lastProgress) >= 7 then
-                    if pNow <= 0 and (os.clock() - lastProgress) >= 14 then break end
+                    stallRetries = stallRetries + 1
+                    if pNow <= 0 and stallRetries >= 2 then break end
                     E.Remotes.Fire("PlayerHiveCommand", 1.2, "MakeHoney", "ToggleHoneyMaking")
                     lastProgress = os.clock()
                 end
@@ -3523,6 +3903,9 @@ do (function()
             table.concat(mobLines, "\n"),
             "```",
         }, "\n")
+        if #statMonitorBlock > 1000 then
+            statMonitorBlock = string.sub(statMonitorBlock, 1, 994) .. "\n```"
+        end
 
         local avatarUrl = getAvatarThumb(req)
         local validAvatar = (type(avatarUrl) == "string" and string.find(avatarUrl, "^https://")) and avatarUrl or nil
@@ -3624,7 +4007,8 @@ do (function()
             else
                 Farm.Stats.OtherSec = Farm.Stats.OtherSec + 1
             end
-            local curPol, cap, honey = Farm.GetStats()
+            local curPol, cap, honey, okStats = Farm.GetStats()
+            if okStats and not E.StartHoney then E.StartHoney = honey end
             if curPol >= prevPol then Farm.Stats.PollenPerSec = curPol - prevPol end
             prevPol = curPol
 
@@ -3697,7 +4081,7 @@ do (function()
                 local hookIv = math.clamp(tonumber(E.Config.WebhookIntervalMin) or 30, 5, 120) * 60
                 if E.Config.WebhookUrl ~= "" and (os.clock() - lastHook) >= hookIv then
                     lastHook = os.clock()
-                    E.SendWebhook()
+                    task.spawn(function() E.Guard.Call("WebhookAuto", E.SendWebhook) end)
                 end
             end)
             task.wait(1.0)
@@ -3706,10 +4090,17 @@ do (function()
 end)() end
 
 -- // =========================================================================
--- // MODULE 9: SIGNATURE LIQUID GLASS UI v8.0 + LIVE GUARD PROTECTION MONITOR
+-- // MODULE 9: SIGNATURE LIQUID GLASS UI v9.0 + LIVE GUARD PROTECTION MONITOR
 -- // =========================================================================
 do (function()
     local THEMES = {
+        WinterObsidian = {
+            Bg = Color3.fromRGB(11, 15, 25), Side = Color3.fromRGB(15, 27, 42),
+            Card = Color3.fromRGB(18, 24, 36), CardHover = Color3.fromRGB(25, 36, 54),
+            Stroke = Color3.fromRGB(112, 206, 248), Accent = Color3.fromRGB(242, 134, 98),
+            Accent2 = Color3.fromRGB(122, 224, 255), Text = Color3.fromRGB(242, 247, 255),
+            Muted = Color3.fromRGB(148, 170, 198), Blob1 = Color3.fromRGB(56, 168, 242), Blob2 = Color3.fromRGB(238, 120, 88),
+        },
         ObsidianCoral = {
             Bg = Color3.fromRGB(14, 14, 16), Side = Color3.fromRGB(11, 11, 13),
             Card = Color3.fromRGB(20, 20, 23), CardHover = Color3.fromRGB(28, 24, 26),
@@ -3768,11 +4159,11 @@ do (function()
         },
     }
 
-    local THEME_ORDER = { "ObsidianCoral", "OceanFrost", "AuroraIce", "CyberViolet", "ObsidianGold", "RoseQuartz", "EmeraldNeon", "DeepOcean" }
-    local LIVE_BG_PRESETS = { "MinimalGlass", "OceanBiolum", "AuroraWave", "CyberNeonRain", "SakuraBreeze", "SpiralGalaxy", "WinterSnow" }
+    local THEME_ORDER = { "WinterObsidian", "ObsidianCoral", "OceanFrost", "AuroraIce", "CyberViolet", "ObsidianGold", "RoseQuartz", "EmeraldNeon", "DeepOcean" }
+    local LIVE_BG_PRESETS = { "WinterSnow", "MinimalGlass", "OceanBiolum", "AuroraWave", "CyberNeonRain", "SakuraBreeze", "SpiralGalaxy" }
 
     local function getTheme()
-        return THEMES[E.Config.BgTheme] or THEMES.ObsidianCoral
+        return THEMES[E.Config.BgTheme] or THEMES.WinterObsidian
     end
 
     local function mk(cls, props, parent)
@@ -3947,39 +4338,253 @@ do (function()
         end)
     end
 
-    local WIN_W, WIN_H, SIDE_W, TOP_H = 736, 488, 152, 52
+    local WIN_W, WIN_H, SIDE_W, TOP_H = 788, 520, 166, 54
+
+    local function getResponsiveScale()
+        local cam = workspace.CurrentCamera
+        local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+        local sx = (vp.X - 48) / WIN_W
+        local sy = (vp.Y - 76) / (WIN_H + 26)
+        return math.clamp(math.min(1.0, sx, sy), 0.62, 1.0)
+    end
 
     local MainWindow = mk("Frame", {
         Name = "MainWindow",
         AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
+        Position = UDim2.new(0.5, tonumber(E.Config.WindowPosX) or 0, 0.5, tonumber(E.Config.WindowPosY) or 0),
         Size = UDim2.fromOffset(WIN_W, WIN_H),
-        BackgroundColor3 = getTheme().Bg,
-        BackgroundTransparency = math.clamp(tonumber(E.Config.BgOpacity) or 0.12, 0.02, 0.45),
+        BackgroundTransparency = 1,
         BorderSizePixel = 0,
-        ClipsDescendants = true,
+        ClipsDescendants = false,
         Visible = false,
     }, ScreenGui)
 
-    local MainScale = mk("UIScale", { Scale = 0.90 }, MainWindow)
-    mk("UICorner", { CornerRadius = UDim.new(0, 16) }, MainWindow)
-    local MainStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1.25, Transparency = 0.48 }, MainWindow)
-    local MainStrokeGrad = mk("UIGradient", { Color = ColorSequence.new(getTheme().Accent, getTheme().Accent2), Rotation = 35 }, MainStroke)
+    local MainScale = mk("UIScale", { Scale = getResponsiveScale() }, MainWindow)
+
+    -- Основной стеклянный корпус окна (с обрезкой внутреннего снега и скролла)
+    local WindowShell = mk("Frame", {
+        Name = "WindowShell",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = getTheme().Bg,
+        BackgroundTransparency = math.clamp(tonumber(E.Config.BgOpacity) or 0.10, 0.02, 0.45),
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+        ZIndex = 1,
+    }, MainWindow)
+    mk("UICorner", { CornerRadius = UDim.new(0, 16) }, WindowShell)
+    mk("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(11, 15, 25)),
+            ColorSequenceKeypoint.new(0.55, Color3.fromRGB(15, 20, 32)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 22, 34)),
+        }),
+        Rotation = 125,
+    }, WindowShell)
+    local MainStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1.4, Transparency = 0.25 }, WindowShell)
+    local MainStrokeGrad = mk("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(190, 238, 255), Color3.fromRGB(96, 188, 240)), Rotation = 35 }, MainStroke)
+
+    -- Нижняя строка телеметрии под окном (FPS • PING • WINTER v3.2)
+    local BottomTelemetryLbl = mk("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 18),
+        Position = UDim2.new(0, 10, 1, 5),
+        BackgroundTransparency = 1,
+        Text = "FPS: 60  •  PING: 24ms  •  WINTER v3.2",
+        Font = Enum.Font.GothamMedium,
+        TextSize = 10,
+        TextColor3 = Color3.fromRGB(184, 212, 238),
+        TextTransparency = 0.12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Active = false,
+        ZIndex = 20,
+    }, MainWindow)
+
+    -- Неблокирующий слой зимнего декора (сугробы, сосульки, хвойная гирлянда, огоньки)
+    local WinterDecorLayer = mk("Frame", {
+        Name = "WinterDecorLayer",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        ClipsDescendants = false,
+        Active = false,
+        Visible = E.Config.WinterDecor ~= false,
+        ZIndex = 30,
+    }, MainWindow)
+
+    local WinterFairyBulbs = {}
+    do (function()
+        local function addSnowCap(xScale, xOff, yOff, w, h, rot)
+            local cap = mk("Frame", {
+                Position = UDim2.new(xScale, xOff, 0, yOff),
+                Size = UDim2.fromOffset(w, h),
+                BackgroundColor3 = Color3.fromRGB(238, 248, 255),
+                BackgroundTransparency = 0.08,
+                BorderSizePixel = 0,
+                Rotation = rot or 0,
+                Active = false,
+                ZIndex = 31,
+            }, WinterDecorLayer)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, cap)
+            mk("UIGradient", {
+                Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(168, 216, 244)),
+                Rotation = 90,
+            }, cap)
+        end
+
+        local function addIcicle(xScale, xOff, yOff, w, h)
+            local ic = mk("Frame", {
+                Position = UDim2.new(xScale, xOff, 0, yOff),
+                Size = UDim2.fromOffset(w, h),
+                BackgroundColor3 = Color3.fromRGB(196, 238, 255),
+                BackgroundTransparency = 0.22,
+                BorderSizePixel = 0,
+                Active = false,
+                ZIndex = 30,
+            }, WinterDecorLayer)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, ic)
+            mk("UIGradient", {
+                Color = ColorSequence.new(Color3.fromRGB(240, 252, 255), Color3.fromRGB(108, 194, 240)),
+                Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 0.72) }),
+                Rotation = 90,
+            }, ic)
+        end
+
+        -- Снежные шапки на верхних углах и нижней кромке
+        addSnowCap(0, -4, -6, 178, 14, -1)
+        addSnowCap(0, 140, -4, 58, 10, 2)
+        addSnowCap(1, -138, -6, 142, 14, 1)
+        addSnowCap(1, -182, -4, 56, 10, -2)
+
+        -- Сосульки по краям и углам
+        addIcicle(0, 14, 4, 4, 18)
+        addIcicle(0, 26, 4, 3, 12)
+        addIcicle(0, 152, 3, 5, 24)
+        addIcicle(0, 162, 3, 3, 14)
+        addIcicle(1, -24, 4, 4, 20)
+        addIcicle(1, -36, 4, 3, 13)
+        addIcicle(1, -116, 4, 4, 16)
+
+        -- Нижний правый сугроб на углу окна
+        local botSnow = mk("Frame", {
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, 4, 1, 5),
+            Size = UDim2.fromOffset(118, 13),
+            BackgroundColor3 = Color3.fromRGB(232, 246, 255),
+            BackgroundTransparency = 0.12,
+            BorderSizePixel = 0,
+            Active = false,
+            ZIndex = 31,
+        }, WinterDecorLayer)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, botSnow)
+
+        -- Хвойная гирлянда по центру сверху + красные/золотые/голубые LED-огоньки
+        local garland = mk("Frame", {
+            AnchorPoint = Vector2.new(0.5, 0),
+            Position = UDim2.new(0.5, 0, 0, -11),
+            Size = UDim2.fromOffset(370, 22),
+            BackgroundColor3 = Color3.fromRGB(24, 68, 44),
+            BackgroundTransparency = 0.08,
+            BorderSizePixel = 0,
+            Active = false,
+            ZIndex = 32,
+        }, WinterDecorLayer)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, garland)
+        mk("UIStroke", { Color = Color3.fromRGB(160, 220, 198), Thickness = 1, Transparency = 0.55 }, garland)
+        mk("UIGradient", {
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 56, 38)),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(36, 98, 60)),
+                ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 56, 38)),
+            }),
+        }, garland)
+
+        -- Ветви хвои и снежок на гирлянде
+        for i = 0, 8 do
+            local pine = mk("Frame", {
+                Position = UDim2.fromOffset(12 + i * 40, (i % 2 == 0) and 3 or 6),
+                Size = UDim2.fromOffset(34, 12),
+                BackgroundColor3 = (i % 2 == 0) and Color3.fromRGB(30, 86, 52) or Color3.fromRGB(22, 70, 44),
+                BackgroundTransparency = 0.10,
+                BorderSizePixel = 0,
+                Rotation = (i % 2 == 0) and -8 or 8,
+                Active = false,
+                ZIndex = 33,
+            }, garland)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, pine)
+        end
+
+        -- Сосульки под гирляндой
+        addIcicle(0.5, -118, 8, 4, 22)
+        addIcicle(0.5, -42, 9, 4, 26)
+        addIcicle(0.5, 48, 9, 4, 24)
+        addIcicle(0.5, 114, 8, 4, 20)
+
+        -- Огоньки и шарики гирлянды
+        local bulbColors = {
+            Color3.fromRGB(255, 196, 86),
+            Color3.fromRGB(246, 88, 92),
+            Color3.fromRGB(98, 224, 255),
+            Color3.fromRGB(255, 224, 122),
+            Color3.fromRGB(248, 108, 84),
+        }
+        for i = 1, 11 do
+            local col = bulbColors[((i - 1) % #bulbColors) + 1]
+            local bx = 18 + (i - 1) * 33
+            local by = (i % 2 == 0) and 13 or 7
+            local glow = mk("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromOffset(bx, by),
+                Size = UDim2.fromOffset(15, 15),
+                BackgroundColor3 = col,
+                BackgroundTransparency = 0.68,
+                BorderSizePixel = 0,
+                Active = false,
+                ZIndex = 34,
+            }, garland)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, glow)
+            local core = mk("Frame", {
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                Position = UDim2.fromScale(0.5, 0.5),
+                Size = UDim2.fromOffset(6, 6),
+                BackgroundColor3 = col,
+                BackgroundTransparency = 0.04,
+                BorderSizePixel = 0,
+                Active = false,
+                ZIndex = 35,
+            }, glow)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, core)
+            table.insert(WinterFairyBulbs, { glow = glow, phase = i * 0.65 })
+        end
+
+        -- Красный новогодний бант в центре гирлянды
+        local bow = mk("TextLabel", {
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 2),
+            Size = UDim2.fromOffset(26, 22),
+            BackgroundTransparency = 1,
+            Text = "🎀",
+            Font = Enum.Font.GothamBold,
+            TextSize = 15,
+            Active = false,
+            ZIndex = 36,
+        }, garland)
+    end)() end
 
     local BgLayer = mk("Frame", {
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         ClipsDescendants = true,
+        Active = false,
         ZIndex = 1,
-    }, MainWindow)
+    }, WindowShell)
 
     local Blob1 = mk("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.22, 0.20),
-        Size = UDim2.fromOffset(340, 340),
+        Size = UDim2.fromOffset(360, 360),
         BackgroundColor3 = getTheme().Blob1,
-        BackgroundTransparency = 0.86,
+        BackgroundTransparency = 0.88,
         BorderSizePixel = 0,
+        Active = false,
         ZIndex = 1,
     }, BgLayer)
     mk("UICorner", { CornerRadius = UDim.new(1, 0) }, Blob1)
@@ -3987,10 +4592,11 @@ do (function()
     local Blob2 = mk("Frame", {
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.80, 0.78),
-        Size = UDim2.fromOffset(360, 360),
+        Size = UDim2.fromOffset(380, 380),
         BackgroundColor3 = getTheme().Blob2,
-        BackgroundTransparency = 0.88,
+        BackgroundTransparency = 0.90,
         BorderSizePixel = 0,
+        Active = false,
         ZIndex = 1,
     }, BgLayer)
     mk("UICorner", { CornerRadius = UDim.new(1, 0) }, Blob2)
@@ -3999,26 +4605,28 @@ do (function()
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         ClipsDescendants = true,
+        Active = false,
         ZIndex = 2,
     }, BgLayer)
 
     local LiveParticles = {}
-    for i = 1, 24 do
+    for i = 1, 36 do
         local pf = mk("Frame", {
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(math.random(), math.random()),
-            Size = UDim2.fromOffset(10, 10),
-            BackgroundColor3 = getTheme().Accent,
-            BackgroundTransparency = 0.72,
+            Size = UDim2.fromOffset(4, 4),
+            BackgroundColor3 = Color3.fromRGB(235, 246, 255),
+            BackgroundTransparency = 0.45,
             BorderSizePixel = 0,
+            Active = false,
             ZIndex = 2,
         }, LiveFxLayer)
         local cor = mk("UICorner", { CornerRadius = UDim.new(1, 0) }, pf)
         table.insert(LiveParticles, {
             frame = pf, corner = cor,
             x = math.random(), y = math.random(),
-            vy = 0.04 + math.random() * 0.08,
-            sz = 4 + math.random() * 14,
+            vy = 0.03 + math.random() * 0.07,
+            sz = 3 + math.random() * 6,
             phase = math.random() * 6.28,
             alt = (i % 2 == 0),
         })
@@ -4031,6 +4639,7 @@ do (function()
         ImageTransparency = 0.52,
         ScaleType = Enum.ScaleType.Crop,
         Visible = false,
+        Active = false,
         ZIndex = 3,
     }, BgLayer)
 
@@ -4040,37 +4649,63 @@ do (function()
         BackgroundTransparency = 0.42,
         BorderSizePixel = 0,
         Visible = false,
+        Active = false,
         ZIndex = 4,
     }, BgLayer)
 
     local TopBar = mk("Frame", {
         Size = UDim2.new(1, 0, 0, TOP_H),
         BackgroundColor3 = getTheme().Side,
-        BackgroundTransparency = 0.28,
+        BackgroundTransparency = 0.22,
         BorderSizePixel = 0,
         ZIndex = 10,
-    }, MainWindow)
+    }, WindowShell)
 
     local TopSep = mk("Frame", {
         Size = UDim2.new(1, 0, 0, 1),
         Position = UDim2.new(0, 0, 1, -1),
         BackgroundColor3 = getTheme().Stroke,
-        BackgroundTransparency = 0.72,
+        BackgroundTransparency = 0.62,
         BorderSizePixel = 0,
         ZIndex = 11,
     }, TopBar)
 
-    local TopLogo, TopLogoParts = createLogoMark(TopBar, 28, UDim2.fromOffset(72, 13))
+    local TopLogo, TopLogoParts = createLogoMark(TopBar, 30, UDim2.fromOffset(14, 12))
     TopLogo.ZIndex = 12
+    -- Новогодняя шапка Санты на логотипе
+    mk("TextLabel", {
+        Position = UDim2.fromOffset(10, -7),
+        Size = UDim2.fromOffset(20, 16),
+        BackgroundTransparency = 1,
+        Text = "🎅",
+        Font = Enum.Font.GothamBold,
+        TextSize = 13,
+        Active = false,
+        ZIndex = 14,
+    }, TopLogo)
 
     local BrandTitle = mk("TextLabel", {
-        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
-        BackgroundTransparency = 1, Text = "aqumae dlc", Visible = false, ZIndex = 12,
+        Size = UDim2.fromOffset(112, 18),
+        Position = UDim2.fromOffset(50, 10),
+        BackgroundTransparency = 1,
+        Text = "aqumae dlc",
+        Font = Enum.Font.GothamBold,
+        TextSize = 14,
+        TextColor3 = Color3.fromRGB(244, 249, 255),
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 12,
     }, TopBar)
 
     local VersionPill = mk("TextLabel", {
-        Size = UDim2.fromOffset(1, 1), Position = UDim2.fromOffset(-999, 0),
-        BackgroundTransparency = 1, Text = E.Version, Visible = false, ZIndex = 12,
+        Size = UDim2.fromOffset(114, 13),
+        Position = UDim2.fromOffset(50, 29),
+        BackgroundTransparency = 1,
+        Text = "❄ WINTER EDITION ❄",
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 8,
+        TextColor3 = Color3.fromRGB(142, 218, 252),
+        TextXAlignment = Enum.TextXAlignment.Left,
+        ZIndex = 12,
     }, TopBar)
     local VersionStroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1, Transparency = 1 }, VersionPill)
 
@@ -4085,26 +4720,83 @@ do (function()
     }, TopBar)
     local LivePillStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1, Transparency = 1 }, LivePill)
 
-    -- Широкая чистая строка поиска (1-в-1 Nursultan TopBar)
-    local SearchBar = mk("TextBox", {
+    -- Широкая ледяная строка поиска с подсказкой [Ctrl+K]
+    local SearchWrap = mk("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, SIDE_W + 16, 0.5, 0),
-        Size = UDim2.new(1, -(SIDE_W + 104), 0, 32),
-        BackgroundColor3 = Color3.fromRGB(18, 18, 21),
-        BackgroundTransparency = 0.08,
-        PlaceholderText = "🔍  Поиск",
-        PlaceholderColor3 = Color3.fromRGB(108, 108, 118),
+        Position = UDim2.new(0, SIDE_W + 14, 0.5, 0),
+        Size = UDim2.new(1, -(SIDE_W + 216), 0, 32),
+        BackgroundColor3 = Color3.fromRGB(16, 24, 38),
+        BackgroundTransparency = 0.14,
+        BorderSizePixel = 0,
+        ZIndex = 12,
+    }, TopBar)
+    mk("UICorner", { CornerRadius = UDim.new(0, 10) }, SearchWrap)
+    local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(122, 196, 236), Thickness = 1.1, Transparency = 0.42 }, SearchWrap)
+
+    local SearchBar = mk("TextBox", {
+        Size = UDim2.new(1, -66, 1, 0),
+        Position = UDim2.fromOffset(12, 0),
+        BackgroundTransparency = 1,
+        PlaceholderText = "🔍  Поиск по функциям...",
+        PlaceholderColor3 = Color3.fromRGB(132, 156, 184),
         Text = "",
         Font = Enum.Font.GothamMedium,
         TextSize = 12,
         TextColor3 = getTheme().Text,
         TextXAlignment = Enum.TextXAlignment.Left,
         ClearTextOnFocus = false,
+        ZIndex = 13,
+    }, SearchWrap)
+
+    mk("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -10, 0.5, 0),
+        Size = UDim2.fromOffset(52, 18),
+        BackgroundColor3 = Color3.fromRGB(28, 42, 62),
+        BackgroundTransparency = 0.35,
+        Text = "[Ctrl+K]",
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 9,
+        TextColor3 = Color3.fromRGB(156, 186, 214),
+        Active = false,
+        ZIndex = 13,
+    }, SearchWrap)
+
+    -- Бейдж AQU-WINTER 2025 справа в TopBar (1:1 со скриншотом)
+    local WinterBadge = mk("Frame", {
+        AnchorPoint = Vector2.new(1, 0.5),
+        Position = UDim2.new(1, -86, 0.5, 0),
+        Size = UDim2.fromOffset(102, 32),
+        BackgroundColor3 = Color3.fromRGB(22, 42, 64),
+        BackgroundTransparency = 0.14,
+        BorderSizePixel = 0,
+        Active = false,
         ZIndex = 12,
     }, TopBar)
-    mk("UICorner", { CornerRadius = UDim.new(0, 8) }, SearchBar)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 10) }, SearchBar)
-    local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(36, 34, 38), Thickness = 1, Transparency = 0.30 }, SearchBar)
+    mk("UICorner", { CornerRadius = UDim.new(0, 12) }, WinterBadge)
+    mk("UIStroke", { Color = Color3.fromRGB(168, 232, 255), Thickness = 1.2, Transparency = 0.22 }, WinterBadge)
+    mk("TextLabel", {
+        Size = UDim2.new(1, -8, 0, 14),
+        Position = UDim2.fromOffset(4, 3),
+        BackgroundTransparency = 1,
+        Text = "❄ AQU-WINTER",
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        TextColor3 = Color3.fromRGB(235, 248, 255),
+        Active = false,
+        ZIndex = 13,
+    }, WinterBadge)
+    mk("TextLabel", {
+        Size = UDim2.new(1, -8, 0, 13),
+        Position = UDim2.fromOffset(4, 16),
+        BackgroundTransparency = 1,
+        Text = "❄ 2025 🎄",
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        TextColor3 = Color3.fromRGB(148, 224, 255),
+        Active = false,
+        ZIndex = 13,
+    }, WinterBadge)
 
     -- Плавающий Bottom-Left Watermark HUD (опущен вниз слева — не перекрывает кнопки Roblox и баффы BSS!)
     local WatermarkPill = mk("Frame", {
@@ -4440,8 +5132,11 @@ do (function()
             local basePos = savedWinPos or UDim2.fromScale(0.5, 0.5)
             MainWindow.Position = UDim2.new(basePos.X.Scale, basePos.X.Offset, basePos.Y.Scale, basePos.Y.Offset + 24)
             MainScale.Scale = 0.86
+            local targetSc = getResponsiveScale()
+            MainWindow.Position = UDim2.new(basePos.X.Scale, basePos.X.Offset, basePos.Y.Scale, basePos.Y.Offset + 24)
+            MainScale.Scale = targetSc * 0.88
             MainWindow.Visible = true
-            tw(MainScale, 0.34, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            tw(MainScale, 0.34, { Scale = targetSc }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             tw(MainWindow, 0.32, { Position = basePos }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
             task.delay(0.35, function() winAnimating = false end)
         end
@@ -4453,7 +5148,7 @@ do (function()
         E.Janitor:Cleanup()
     end)
 
-    -- Safe Window Dragging
+    -- Safe Window Dragging (с клампингом по viewport и сохранением позиции)
     do (function()
         local dragging, dragStart, startOffset = false, nil, Vector2.new(0, 0)
         TopBar.InputBegan:Connect(function(inp)
@@ -4469,15 +5164,23 @@ do (function()
                 local delta = inp.Position - dragStart
                 local cam = workspace.CurrentCamera
                 local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-                local maxX = math.max(0, vp.X * 0.5 - WIN_W * 0.5 + 120)
-                local maxY = math.max(0, vp.Y * 0.5 - WIN_H * 0.5 + 90)
-                MainWindow.Position = UDim2.new(0.5, math.clamp(startOffset.X + delta.X, -maxX, maxX), 0.5, math.clamp(startOffset.Y + delta.Y, -maxY, maxY))
+                local sc = getResponsiveScale()
+                local effW, effH = WIN_W * sc, WIN_H * sc
+                local maxX = math.max(0, vp.X * 0.5 - effW * 0.5 - 8)
+                local maxY = math.max(0, vp.Y * 0.5 - effH * 0.5 - 16)
+                local nx = math.clamp(startOffset.X + delta.X, -maxX, maxX)
+                local ny = math.clamp(startOffset.Y + delta.Y, -maxY, maxY)
+                MainWindow.Position = UDim2.new(0.5, nx, 0.5, ny)
             end
         end))
         E.Janitor:Add(S.UserInputService.InputEnded:Connect(function(inp)
-            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            if dragging and (inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch) then
                 dragging = false
                 E.UIInteracting = false
+                E.Config.WindowPosX = math.floor(MainWindow.Position.X.Offset)
+                E.Config.WindowPosY = math.floor(MainWindow.Position.Y.Offset)
+                savedWinPos = MainWindow.Position
+                E.SaveConfig()
             end
         end))
     end)() end
@@ -4486,23 +5189,23 @@ do (function()
         Position = UDim2.fromOffset(0, TOP_H),
         Size = UDim2.new(0, SIDE_W, 1, -TOP_H),
         BackgroundColor3 = getTheme().Side,
-        BackgroundTransparency = 0.34,
+        BackgroundTransparency = 0.24,
         BorderSizePixel = 0,
         ZIndex = 8,
-    }, MainWindow)
+    }, WindowShell)
 
     local SideSep = mk("Frame", {
         Size = UDim2.new(0, 1, 1, 0),
         Position = UDim2.new(1, -1, 0, 0),
         BackgroundColor3 = getTheme().Stroke,
-        BackgroundTransparency = 0.74,
+        BackgroundTransparency = 0.62,
         BorderSizePixel = 0,
         ZIndex = 9,
     }, Sidebar)
 
     local NavHolder = mk("Frame", {
-        Size = UDim2.new(1, -16, 1, -78),
-        Position = UDim2.fromOffset(8, 12),
+        Size = UDim2.new(1, -16, 1, -86),
+        Position = UDim2.fromOffset(8, 10),
         BackgroundTransparency = 1,
         ZIndex = 9,
     }, Sidebar)
@@ -4517,47 +5220,83 @@ do (function()
     }, NavHolder)
     mk("UICorner", { CornerRadius = UDim.new(0, 2) }, ActiveNavBar)
 
-    -- Заголовки групп сайдбара (ФУНКЦИИ / УПРАВЛЕНИЕ — 1-в-1 Nursultan)
+    -- Заголовки групп сайдбара (ФУНКЦИИ / УПРАВЛЕНИЕ)
     mk("TextLabel", {
         Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(10, 0),
         BackgroundTransparency = 1, Text = "ФУНКЦИИ", Font = Enum.Font.GothamBold,
-        TextSize = 9, TextColor3 = Color3.fromRGB(92, 92, 102), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
+        TextSize = 9, TextColor3 = Color3.fromRGB(132, 158, 188), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
     }, NavHolder)
     mk("TextLabel", {
-        Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(10, 212),
+        Size = UDim2.new(1, -12, 0, 16), Position = UDim2.fromOffset(10, 208),
         BackgroundTransparency = 1, Text = "УПРАВЛЕНИЕ", Font = Enum.Font.GothamBold,
-        TextSize = 9, TextColor3 = Color3.fromRGB(92, 92, 102), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
+        TextSize = 9, TextColor3 = Color3.fromRGB(132, 158, 188), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
     }, NavHolder)
 
+    -- Нижний зимний виджет POLLEN с пчелой в шапке Санты и прогресс-баром
     local SideFoot = mk("Frame", {
         AnchorPoint = Vector2.new(0.5, 1),
         Position = UDim2.new(0.5, 0, 1, -10),
-        Size = UDim2.new(1, -16, 0, 56),
-        BackgroundColor3 = getTheme().Card,
-        BackgroundTransparency = 0.25,
+        Size = UDim2.new(1, -14, 0, 68),
+        BackgroundColor3 = Color3.fromRGB(20, 34, 52),
+        BackgroundTransparency = 0.16,
         BorderSizePixel = 0,
         ZIndex = 9,
     }, Sidebar)
-    mk("UICorner", { CornerRadius = UDim.new(0, 10) }, SideFoot)
-    local SideFootStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1, Transparency = 0.70 }, SideFoot)
+    mk("UICorner", { CornerRadius = UDim.new(0, 11) }, SideFoot)
+    local SideFootStroke = mk("UIStroke", { Color = Color3.fromRGB(152, 222, 252), Thickness = 1.1, Transparency = 0.38 }, SideFoot)
+    -- Снежная шапка на виджете Pollen
+    local footSnow = mk("Frame", {
+        Position = UDim2.fromOffset(6, -3),
+        Size = UDim2.new(0.68, 0, 0, 6),
+        BackgroundColor3 = Color3.fromRGB(238, 248, 255),
+        BackgroundTransparency = 0.12,
+        BorderSizePixel = 0,
+        Active = false,
+        ZIndex = 11,
+    }, SideFoot)
+    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, footSnow)
+
+    -- Пчела в новогодней шапке (справа сверху виджета)
+    mk("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -4, 0, -10),
+        Size = UDim2.fromOffset(24, 24),
+        BackgroundTransparency = 1,
+        Text = "🐝",
+        Font = Enum.Font.GothamBold,
+        TextSize = 18,
+        Active = false,
+        ZIndex = 12,
+    }, SideFoot)
+    mk("TextLabel", {
+        AnchorPoint = Vector2.new(1, 0),
+        Position = UDim2.new(1, -8, 0, -18),
+        Size = UDim2.fromOffset(18, 16),
+        BackgroundTransparency = 1,
+        Text = "🎅",
+        Font = Enum.Font.GothamBold,
+        TextSize = 11,
+        Active = false,
+        ZIndex = 13,
+    }, SideFoot)
 
     local FootTopLbl = mk("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 16),
-        Position = UDim2.fromOffset(8, 7),
+        Size = UDim2.new(1, -36, 0, 15),
+        Position = UDim2.fromOffset(9, 8),
         BackgroundTransparency = 1,
         Text = "POLLEN  0%",
         Font = Enum.Font.GothamBold,
         TextSize = 10,
-        TextColor3 = getTheme().Text,
+        TextColor3 = Color3.fromRGB(242, 248, 255),
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 10,
     }, SideFoot)
 
     local FootBarBg = mk("Frame", {
-        Size = UDim2.new(1, -16, 0, 6),
-        Position = UDim2.fromOffset(8, 27),
+        Size = UDim2.new(1, -18, 0, 6),
+        Position = UDim2.fromOffset(9, 26),
         BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-        BackgroundTransparency = 0.88,
+        BackgroundTransparency = 0.84,
         BorderSizePixel = 0,
         ClipsDescendants = true,
         ZIndex = 10,
@@ -4566,20 +5305,33 @@ do (function()
 
     local FootBarFill = mk("Frame", {
         Size = UDim2.new(0, 0, 1, 0),
-        BackgroundColor3 = getTheme().Accent,
+        BackgroundColor3 = Color3.fromRGB(250, 186, 98),
         BorderSizePixel = 0,
         ZIndex = 11,
     }, FootBarBg)
     mk("UICorner", { CornerRadius = UDim.new(1, 0) }, FootBarFill)
+    mk("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(122, 224, 255), Color3.fromRGB(255, 188, 92)) }, FootBarFill)
+
+    local FootCapLbl = mk("TextLabel", {
+        Size = UDim2.new(1, -18, 0, 12),
+        Position = UDim2.fromOffset(9, 34),
+        BackgroundTransparency = 1,
+        Text = "0% (0 / 100M)",
+        Font = Enum.Font.GothamMedium,
+        TextSize = 8,
+        TextColor3 = Color3.fromRGB(162, 192, 220),
+        TextXAlignment = Enum.TextXAlignment.Right,
+        ZIndex = 10,
+    }, SideFoot)
 
     local FootSubLbl = mk("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 14),
-        Position = UDim2.fromOffset(8, 37),
+        Size = UDim2.new(1, -16, 0, 13),
+        Position = UDim2.fromOffset(9, 49),
         BackgroundTransparency = 1,
-        Text = "F1 Фарм • F3 AFK",
+        Text = "❄ [F1] Фарм · [F3] AFK",
         Font = Enum.Font.GothamMedium,
-        TextSize = 9,
-        TextColor3 = getTheme().Muted,
+        TextSize = 8,
+        TextColor3 = Color3.fromRGB(174, 206, 232),
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 10,
     }, SideFoot)
@@ -4590,7 +5342,7 @@ do (function()
         BackgroundTransparency = 1,
         ClipsDescendants = true,
         ZIndex = 6,
-    }, MainWindow)
+    }, WindowShell)
 
     E.IsCursorOverGui = function()
         if E.UIInteracting then return true end
@@ -4618,16 +5370,17 @@ do (function()
     local function refreshAllControls()
         for _, fn in ipairs(UIRefreshers) do pcall(fn) end
     end
+    E.UI.RefreshAll = refreshAllControls
 
     local TAB_META = {
         { id = "FARM",     label = "Фарм",       tag = "◆" },
-        { id = "PLANTERS", label = "Плантеры",   tag = "❖" },
-        { id = "LOOT",     label = "Лут и Мобы", tag = "✦" },
-        { id = "CONVERT",  label = "Сдача",      tag = "◈" },
-        { id = "BOOST",    label = "Бусты",      tag = "▲" },
-        { id = "MOVE",     label = "Полёт",      tag = "➤" },
-        { id = "SAFETY",   label = "Защита",     tag = "◉" },
-        { id = "VISUAL",   label = "Дизайн",     tag = "◐" },
+        { id = "PLANTERS", label = "Плантеры",   tag = "🌱" },
+        { id = "LOOT",     label = "Лут и Мобы", tag = "⚔" },
+        { id = "CONVERT",  label = "Сдача",      tag = "🎁" },
+        { id = "BOOST",    label = "Бусты",      tag = "🚀" },
+        { id = "MOVE",     label = "Полёт",      tag = "⏏" },
+        { id = "SAFETY",   label = "Защита",     tag = "🛡" },
+        { id = "VISUAL",   label = "Дизайн",     tag = "🎨" },
     }
 
     local Pages, NavButtons = {}, {}
@@ -4675,20 +5428,22 @@ do (function()
                 local isAct = (meta.id == id)
                 if isAct then BreadcrumbLbl.Text = "/  " .. string.upper(meta.label) .. "  •  GUARD ON" end
                 tw(nb.btn, 0.18, {
-                    BackgroundColor3 = isAct and Color3.fromRGB(30, 19, 20) or T.Card,
-                    BackgroundTransparency = isAct and 0.08 or 1.0,
+                    BackgroundColor3 = isAct and Color3.fromRGB(168, 76, 52) or T.Card,
+                    BackgroundTransparency = isAct and 0.18 or 1.0,
                 })
-                tw(nb.st, 0.18, { Transparency = isAct and 0.35 or 1.0, Color = T.Accent })
-                tw(nb.lbl, 0.18, { TextColor3 = isAct and T.Accent or T.Muted })
-                tw(nb.ico, 0.18, { TextColor3 = isAct and T.Accent or T.Muted })
+                tw(nb.st, 0.18, { Transparency = isAct and 0.15 or 1.0, Color = isAct and Color3.fromRGB(255, 184, 146) or T.Accent })
+                tw(nb.lbl, 0.18, { TextColor3 = isAct and Color3.fromRGB(255, 248, 242) or T.Muted })
+                tw(nb.ico, 0.18, { TextColor3 = isAct and Color3.fromRGB(255, 214, 176) or T.Muted })
+                if nb.bow then nb.bow.Visible = isAct and (E.Config.WinterDecor ~= false) end
+                if nb.snow then nb.snow.Visible = isAct and (E.Config.WinterDecor ~= false) end
             end
         end
         for pid, pg in pairs(Pages) do
             if pid == id then
                 pg.Visible = true
                 if prev ~= id then
-                    pg.Position = UDim2.fromOffset(0, 16)
-                    tw(pg, 0.24, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
+                    pg.Position = UDim2.fromOffset(0, 14)
+                    tw(pg, 0.22, { Position = UDim2.fromOffset(0, 0) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
                 end
                 refreshPageCanvas(pg)
             else
@@ -4697,36 +5452,76 @@ do (function()
         end
     end
 
-    -- Живой фильтр по поисковой строке
-    local function applySearchFilter()
-        local q = string.lower(SearchBar.Text or "")
-        local pg = Pages[ActiveTabId]
-        if not pg then return end
-        for _, child in ipairs(pg:GetChildren()) do
+    -- Состояние свёрнутых секций (хранится в E.Config.CollapsedSections)
+    local SectionItems = {}
+    local function applySectionVisibility(page)
+        if not page then return end
+        local collapsed = E.Config.CollapsedSections or {}
+        for _, child in ipairs(page:GetChildren()) do
             if child:IsA("GuiObject") then
-                if q == "" then
-                    child.Visible = true
+                local sid = child:GetAttribute("SectionId")
+                if sid and not child:GetAttribute("IsSectionHeader") then
+                    child.Visible = not (collapsed[sid] == true)
                 else
-                    local matched = false
-                    for _, d in ipairs(child:GetDescendants()) do
-                        if d:IsA("TextLabel") or d:IsA("TextButton") then
-                            if string.find(string.lower(tostring(d.Text or "")), q, 1, true) then
-                                matched = true; break
-                            end
-                        end
-                    end
-                    child.Visible = matched
+                    child.Visible = true
                 end
             end
         end
-        refreshPageCanvas(pg)
+        refreshPageCanvas(page)
+    end
+
+    -- Живой фильтр по поисковой строке (фильтрует карточки/строки + подсвечивает вкладки с совпадениями)
+    local function applySearchFilter()
+        local q = string.lower(SearchBar.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+        local pg = Pages[ActiveTabId]
+        if pg then
+            if q == "" then
+                applySectionVisibility(pg)
+            else
+                for _, child in ipairs(pg:GetChildren()) do
+                    if child:IsA("GuiObject") then
+                        local matched = false
+                        for _, d in ipairs(child:GetDescendants()) do
+                            if d:IsA("TextLabel") or d:IsA("TextButton") then
+                                if string.find(string.lower(tostring(d.Text or "")), q, 1, true) then
+                                    matched = true; break
+                                end
+                            end
+                        end
+                        child.Visible = matched
+                    end
+                end
+                refreshPageCanvas(pg)
+            end
+        end
+        -- Подсветка вкладок сайдбара, если в них есть совпадения
+        for _, meta in ipairs(TAB_META) do
+            local nb = NavButtons[meta.id]
+            local tabPg = Pages[meta.id]
+            if nb and nb.matchDot and tabPg then
+                if q == "" then
+                    nb.matchDot.Visible = false
+                else
+                    local hasMatch = string.find(string.lower(meta.label), q, 1, true) ~= nil
+                    if not hasMatch then
+                        for _, d in ipairs(tabPg:GetDescendants()) do
+                            if (d:IsA("TextLabel") or d:IsA("TextButton")) and string.find(string.lower(tostring(d.Text or "")), q, 1, true) then
+                                hasMatch = true; break
+                            end
+                        end
+                    end
+                    nb.matchDot.Visible = hasMatch
+                end
+            end
+        end
     end
     SearchBar:GetPropertyChangedSignal("Text"):Connect(applySearchFilter)
-    SearchBar.Focused:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Accent, Transparency = 0.25 }) end)
-    SearchBar.FocusLost:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Stroke, Transparency = 0.58 }) end)
+    SearchBar.Focused:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Accent, Transparency = 0.15 }) end)
+    SearchBar.FocusLost:Connect(function() tw(SearchStroke, 0.16, { Color = getTheme().Stroke, Transparency = 0.42 }) end)
     onTheme(function(nt)
-        SearchBar.BackgroundColor3 = nt.Card; SearchBar.TextColor3 = nt.Text; SearchBar.PlaceholderColor3 = nt.Muted
+        SearchWrap.BackgroundColor3 = nt.Card; SearchBar.TextColor3 = nt.Text; SearchBar.PlaceholderColor3 = nt.Muted
         SearchStroke.Color = nt.Stroke
+        WindowShell.BackgroundColor3 = nt.Bg
         WatermarkPill.BackgroundColor3 = nt.Bg; WmStroke.Color = nt.Stroke; WmAccent.TextColor3 = nt.Accent; WmText.TextColor3 = nt.Text
         WatermarkSub.BackgroundColor3 = nt.Bg; WmSubStroke.Color = nt.Stroke; WmSubText.TextColor3 = nt.Muted
     end)
@@ -4735,27 +5530,61 @@ do (function()
         createPage(meta.id)
         local T = getTheme()
         local isAct = (meta.id == ActiveTabId)
-        local yOff = (idx <= 5) and (18 + (idx - 1) * 37) or (230 + (idx - 6) * 37)
+        local yOff = (idx <= 5) and (18 + (idx - 1) * 36) or (226 + (idx - 6) * 36)
         local btn = mk("TextButton", {
-            Size = UDim2.new(1, 0, 0, 34),
+            Size = UDim2.new(1, 0, 0, 33),
             Position = UDim2.fromOffset(0, yOff),
-            BackgroundColor3 = isAct and Color3.fromRGB(30, 19, 20) or T.Card,
-            BackgroundTransparency = isAct and 0.08 or 1.0,
+            BackgroundColor3 = isAct and Color3.fromRGB(168, 76, 52) or T.Card,
+            BackgroundTransparency = isAct and 0.18 or 1.0,
             Text = "",
             AutoButtonColor = false,
             ZIndex = 10,
         }, NavHolder)
-        mk("UICorner", { CornerRadius = UDim.new(0, 8) }, btn)
-        local btnSt = mk("UIStroke", { Color = T.Accent, Thickness = 1, Transparency = isAct and 0.35 or 1.0 }, btn)
+        mk("UICorner", { CornerRadius = UDim.new(0, 9) }, btn)
+        local btnSt = mk("UIStroke", { Color = isAct and Color3.fromRGB(255, 184, 146) or T.Accent, Thickness = 1.1, Transparency = isAct and 0.15 or 1.0 }, btn)
+        local snowCap = mk("Frame", {
+            Position = UDim2.fromOffset(8, -2),
+            Size = UDim2.new(0.62, 0, 0, 4),
+            BackgroundColor3 = Color3.fromRGB(240, 250, 255),
+            BackgroundTransparency = 0.14,
+            BorderSizePixel = 0,
+            Visible = isAct and (E.Config.WinterDecor ~= false),
+            Active = false,
+            ZIndex = 12,
+        }, btn)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, snowCap)
+        local bowLbl = mk("TextLabel", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -4, 0.5, -2),
+            Size = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+            Text = "🎀",
+            Font = Enum.Font.GothamBold,
+            TextSize = 12,
+            Visible = isAct and (E.Config.WinterDecor ~= false),
+            Active = false,
+            ZIndex = 12,
+        }, btn)
+        local matchDot = mk("Frame", {
+            AnchorPoint = Vector2.new(1, 0.5),
+            Position = UDim2.new(1, -8, 0.5, 0),
+            Size = UDim2.fromOffset(6, 6),
+            BackgroundColor3 = Color3.fromRGB(98, 224, 255),
+            BorderSizePixel = 0,
+            Visible = false,
+            Active = false,
+            ZIndex = 12,
+        }, btn)
+        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, matchDot)
         local ico = mk("TextLabel", {
-            Size = UDim2.fromOffset(22, 34), Position = UDim2.fromOffset(10, 0),
+            Size = UDim2.fromOffset(22, 33), Position = UDim2.fromOffset(10, 0),
             BackgroundTransparency = 1, Text = meta.tag, Font = Enum.Font.GothamBold,
-            TextSize = 12, TextColor3 = isAct and T.Accent or T.Muted, ZIndex = 11,
+            TextSize = 12, TextColor3 = isAct and Color3.fromRGB(255, 214, 176) or T.Muted, ZIndex = 11,
         }, btn)
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, -38, 1, 0), Position = UDim2.fromOffset(34, 0),
+            Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(34, 0),
             BackgroundTransparency = 1, Text = meta.label, Font = Enum.Font.GothamSemibold,
-            TextSize = 12, TextColor3 = isAct and T.Accent or T.Muted,
+            TextSize = 12, TextColor3 = isAct and Color3.fromRGB(255, 248, 242) or T.Muted,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11,
         }, btn)
         btn.MouseEnter:Connect(function()
@@ -4771,94 +5600,333 @@ do (function()
             end
         end)
         btn.MouseButton1Click:Connect(function() selectTab(meta.id); if SearchBar.Text ~= "" then applySearchFilter() end end)
-        NavButtons[meta.id] = { btn = btn, st = btnSt, ico = ico, lbl = lbl }
+        NavButtons[meta.id] = { btn = btn, st = btnSt, ico = ico, lbl = lbl, bow = bowLbl, snow = snowCap, matchDot = matchDot }
         onTheme(function(nt)
-            btn.BackgroundColor3 = nt.Card
             local act = (ActiveTabId == meta.id)
-            btnSt.Color = nt.Accent; btnSt.Transparency = act and 0.42 or 1.0
-            lbl.TextColor3 = act and nt.Text or nt.Muted
-            ico.TextColor3 = act and nt.Accent or nt.Muted
+            btn.BackgroundColor3 = act and Color3.fromRGB(168, 76, 52) or nt.Card
+            btnSt.Color = act and Color3.fromRGB(255, 184, 146) or nt.Accent
+            btnSt.Transparency = act and 0.15 or 1.0
+            lbl.TextColor3 = act and Color3.fromRGB(255, 248, 242) or nt.Muted
+            ico.TextColor3 = act and Color3.fromRGB(255, 214, 176) or nt.Muted
         end)
     end
 
     local orderCounters = {}
+    local currentSectionByPage = {}
     local function nextOrder(page)
         orderCounters[page] = (orderCounters[page] or 0) + 1
         return orderCounters[page]
     end
+    local function tagSectionItem(page, inst)
+        local sid = currentSectionByPage[page]
+        if sid and inst then
+            inst:SetAttribute("SectionId", sid)
+            if E.Config.CollapsedSections and E.Config.CollapsedSections[sid] == true then
+                inst.Visible = false
+            end
+        end
+        return inst
+    end
 
-    local function AddSection(page, title, subtitle)
+    local function AddSection(page, title, subtitle, sectionId)
         local T = getTheme()
+        local sid = tostring(sectionId or (tostring(page) .. "::" .. tostring(title)))
+        currentSectionByPage[page] = sid
+
         local box = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, subtitle and 36 or 26),
+            Size = UDim2.new(1, 0, 0, subtitle and 40 or 28),
             BackgroundTransparency = 1,
             LayoutOrder = nextOrder(page),
             ZIndex = 8,
         }, page)
+        box:SetAttribute("SectionId", sid)
+        box:SetAttribute("IsSectionHeader", true)
+
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, -26, 0, 18), Position = UDim2.fromOffset(4, 3),
-            BackgroundTransparency = 1, Text = title,
-            Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = T.Accent,
+            Size = UDim2.new(1, -38, 0, 20), Position = UDim2.fromOffset(4, 2),
+            BackgroundTransparency = 1, Text = title .. " ❄",
+            Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = T.Accent,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
         }, box)
-        local chev = mk("TextLabel", {
-            AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 3),
-            Size = UDim2.fromOffset(18, 18), BackgroundTransparency = 1, Text = "↕",
-            Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Accent, ZIndex = 9,
+
+        local chevBtn = mk("TextButton", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0),
+            Size = UDim2.fromOffset(24, 24),
+            BackgroundColor3 = Color3.fromRGB(22, 32, 48), BackgroundTransparency = 0.25,
+            Text = "↕", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Accent,
+            AutoButtonColor = false, ZIndex = 10,
         }, box)
+        mk("UICorner", { CornerRadius = UDim.new(0, 7) }, chevBtn)
+        local chevStroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.65 }, chevBtn)
+
         local sub = nil
         if subtitle then
             sub = mk("TextLabel", {
-                Size = UDim2.new(1, -24, 0, 13), Position = UDim2.fromOffset(4, 21),
+                Size = UDim2.new(1, -38, 0, 14), Position = UDim2.fromOffset(4, 23),
                 BackgroundTransparency = 1, Text = subtitle,
                 Font = Enum.Font.GothamMedium, TextSize = 10, TextColor3 = T.Muted,
                 TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
             }, box)
         end
+
+        local function syncChev()
+            local isCol = E.Config.CollapsedSections and E.Config.CollapsedSections[sid] == true
+            chevBtn.Text = isCol and "▸" or "↕"
+            chevBtn.TextColor3 = isCol and getTheme().Muted or getTheme().Accent
+        end
+        syncChev()
+
+        chevBtn.MouseButton1Click:Connect(function()
+            if type(E.Config.CollapsedSections) ~= "table" then E.Config.CollapsedSections = {} end
+            E.Config.CollapsedSections[sid] = not (E.Config.CollapsedSections[sid] == true)
+            syncChev()
+            applySectionVisibility(page)
+            E.SaveConfig()
+        end)
+
+        table.insert(UIRefreshers, function()
+            syncChev()
+            if SearchBar.Text == "" then applySectionVisibility(page) end
+        end)
         onTheme(function(nt)
-            lbl.TextColor3 = nt.Accent; chev.TextColor3 = nt.Accent
+            lbl.TextColor3 = nt.Accent; chevStroke.Color = nt.Stroke; syncChev()
             if sub then sub.TextColor3 = nt.Muted end
         end)
         return box
     end
 
-    local function AddToggle(page, title, desc, cfgKey, onChanged)
+    -- Сетка 2x2 зимних карточек пресетов (1:1 со скриншотом, привязана к E.ApplyPreset)
+    local function AddPresetGrid(page, presets)
+        local cards = {}
+        for i = 1, #presets, 2 do
+            local row = tagSectionItem(page, mk("Frame", {
+                Size = UDim2.new(1, 0, 0, 68),
+                BackgroundTransparency = 1,
+                LayoutOrder = nextOrder(page),
+                ZIndex = 8,
+            }, page))
+
+            for col = 0, 1 do
+                local pr = presets[i + col]
+                if pr then
+                    local isFullWidth = (col == 0 and not presets[i + 1])
+                    local card = mk("TextButton", {
+                        Position = UDim2.new(col * 0.5, col == 1 and 5 or 0, 0, 0),
+                        Size = isFullWidth and UDim2.new(1, 0, 1, 0) or UDim2.new(0.5, -5, 1, 0),
+                        BackgroundColor3 = Color3.fromRGB(20, 28, 42),
+                        BackgroundTransparency = 0.14,
+                        Text = "",
+                        AutoButtonColor = false,
+                        ClipsDescendants = false,
+                        ZIndex = 9,
+                    }, row)
+                    mk("UICorner", { CornerRadius = UDim.new(0, 12) }, card)
+                    local st = mk("UIStroke", { Color = pr.idleBorder or Color3.fromRGB(118, 206, 248), Thickness = 1.3, Transparency = 0.32 }, card)
+
+                    -- Снежная кромка сверху карточки
+                    local snow = mk("Frame", {
+                        Position = UDim2.fromOffset(10, -2),
+                        Size = UDim2.new(0.42, 0, 0, 4),
+                        BackgroundColor3 = Color3.fromRGB(238, 248, 255),
+                        BackgroundTransparency = 0.14,
+                        BorderSizePixel = 0,
+                        Visible = E.Config.WinterDecor ~= false,
+                        Active = false,
+                        ZIndex = 12,
+                    }, card)
+                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, snow)
+
+                    -- Иконка в стеклянном квадрате слева
+                    local icoBox = mk("Frame", {
+                        AnchorPoint = Vector2.new(0, 0.5),
+                        Position = UDim2.new(0, 11, 0.5, 0),
+                        Size = UDim2.fromOffset(36, 36),
+                        BackgroundColor3 = pr.iconBg or Color3.fromRGB(30, 46, 68),
+                        BackgroundTransparency = 0.18,
+                        BorderSizePixel = 0,
+                        Active = false,
+                        ZIndex = 10,
+                    }, card)
+                    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, icoBox)
+                    local icoSt = mk("UIStroke", { Color = pr.idleBorder or Color3.fromRGB(130, 212, 248), Thickness = 1, Transparency = 0.35 }, icoBox)
+                    mk("TextLabel", {
+                        Size = UDim2.fromScale(1, 1),
+                        BackgroundTransparency = 1,
+                        Text = pr.icon or "★",
+                        Font = Enum.Font.GothamBold,
+                        TextSize = 18,
+                        TextColor3 = pr.iconColor or Color3.fromRGB(245, 250, 255),
+                        Active = false,
+                        ZIndex = 11,
+                    }, icoBox)
+
+                    -- Заголовок и подзаголовок
+                    local tLbl = mk("TextLabel", {
+                        Position = UDim2.fromOffset(55, 16),
+                        Size = UDim2.new(1, -110, 0, 18),
+                        BackgroundTransparency = 1,
+                        Text = pr.title,
+                        Font = Enum.Font.GothamBold,
+                        TextSize = 12,
+                        TextColor3 = Color3.fromRGB(246, 250, 255),
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        Active = false,
+                        ZIndex = 10,
+                    }, card)
+                    local sLbl = mk("TextLabel", {
+                        Position = UDim2.fromOffset(55, 36),
+                        Size = UDim2.new(1, -86, 0, 14),
+                        BackgroundTransparency = 1,
+                        Text = pr.subtitle,
+                        Font = Enum.Font.GothamMedium,
+                        TextSize = 10,
+                        TextColor3 = Color3.fromRGB(168, 190, 214),
+                        TextXAlignment = Enum.TextXAlignment.Left,
+                        TextTruncate = Enum.TextTruncate.AtEnd,
+                        Active = false,
+                        ZIndex = 10,
+                    }, card)
+
+                    -- Бейдж в правом верхнем углу (ACTIVE / RECOMMENDED / EVENT MODE / FARM TIX)
+                    local badge = mk("TextLabel", {
+                        AnchorPoint = Vector2.new(1, 0),
+                        Position = UDim2.new(1, -8, 0, 7),
+                        Size = UDim2.fromOffset(88, 16),
+                        BackgroundColor3 = Color3.fromRGB(16, 26, 40),
+                        BackgroundTransparency = 0.22,
+                        Text = pr.badge or "",
+                        Font = Enum.Font.GothamBold,
+                        TextSize = 8,
+                        TextColor3 = Color3.fromRGB(224, 240, 255),
+                        Active = false,
+                        ZIndex = 11,
+                    }, card)
+                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, badge)
+                    local badgeSt = mk("UIStroke", { Color = Color3.fromRGB(130, 206, 246), Thickness = 1, Transparency = 0.45 }, badge)
+
+                    -- Индикатор активности (горящая точка справа снизу)
+                    local led = mk("Frame", {
+                        AnchorPoint = Vector2.new(1, 1),
+                        Position = UDim2.new(1, -12, 1, -12),
+                        Size = UDim2.fromOffset(10, 10),
+                        BackgroundColor3 = Color3.fromRGB(248, 134, 98),
+                        BorderSizePixel = 0,
+                        Visible = false,
+                        Active = false,
+                        ZIndex = 11,
+                    }, card)
+                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, led)
+                    mk("UIStroke", { Color = Color3.fromRGB(255, 224, 196), Thickness = 1.5, Transparency = 0.25 }, led)
+
+                    local sc = mk("UIScale", { Scale = 1 }, card)
+                    local function syncCard()
+                        local isAct = (E.Config.ActivePreset == pr.id)
+                        snow.Visible = E.Config.WinterDecor ~= false
+                        led.Visible = isAct
+                        if isAct then
+                            card.BackgroundColor3 = Color3.fromRGB(58, 34, 30)
+                            st.Color = Color3.fromRGB(252, 166, 114)
+                            st.Transparency = 0.12
+                            icoBox.BackgroundColor3 = Color3.fromRGB(142, 68, 52)
+                            icoSt.Color = Color3.fromRGB(255, 190, 148)
+                            badge.Text = "🎄 ACTIVE"
+                            badge.BackgroundColor3 = Color3.fromRGB(66, 36, 28)
+                            badge.TextColor3 = Color3.fromRGB(255, 212, 142)
+                            badgeSt.Color = Color3.fromRGB(248, 162, 106)
+                        else
+                            card.BackgroundColor3 = Color3.fromRGB(20, 30, 46)
+                            st.Color = pr.idleBorder or Color3.fromRGB(118, 206, 248)
+                            st.Transparency = 0.32
+                            icoBox.BackgroundColor3 = pr.iconBg or Color3.fromRGB(30, 46, 68)
+                            icoSt.Color = pr.idleBorder or Color3.fromRGB(130, 212, 248)
+                            badge.Text = pr.badge or ""
+                            badge.BackgroundColor3 = Color3.fromRGB(16, 28, 44)
+                            badge.TextColor3 = Color3.fromRGB(214, 236, 255)
+                            badgeSt.Color = pr.idleBorder or Color3.fromRGB(118, 206, 248)
+                        end
+                    end
+
+                    card.MouseEnter:Connect(function()
+                        tw(sc, 0.14, { Scale = 1.015 })
+                        tw(st, 0.14, { Transparency = 0.06 })
+                    end)
+                    card.MouseLeave:Connect(function()
+                        tw(sc, 0.14, { Scale = 1.0 })
+                        syncCard()
+                    end)
+                    card.MouseButton1Click:Connect(function()
+                        sc.Scale = 0.975
+                        tw(sc, 0.22, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+                        E.Janitor:Spawn("PresetApply", function()
+                            E.ApplyPreset(pr.id)
+                        end)
+                    end)
+
+                    syncCard()
+                    table.insert(cards, syncCard)
+                    table.insert(UIRefreshers, syncCard)
+                end
+            end
+        end
+        return cards
+    end
+
+    local function AddToggle(page, title, desc, cfgKey, onChanged, showStatusPill)
         local T = getTheme()
-        local card = mk("TextButton", {
-            Size = UDim2.new(1, 0, 0, desc and 46 or 38),
+        local card = tagSectionItem(page, mk("TextButton", {
+            Size = UDim2.new(1, 0, 0, desc and 48 or 40),
             BackgroundColor3 = T.Card, BackgroundTransparency = 0.14,
             Text = "", AutoButtonColor = false, LayoutOrder = nextOrder(page), ZIndex = 8,
-        }, page)
-        mk("UICorner", { CornerRadius = UDim.new(0, 9) }, card)
-        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.80 }, card)
+        }, page))
+        mk("UICorner", { CornerRadius = UDim.new(0, 10) }, card)
+        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.65 }, card)
         local tLbl = mk("TextLabel", {
-            Size = UDim2.new(1, -92, 0, 17), Position = UDim2.fromOffset(14, desc and 7 or 10),
-            BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamMedium,
+            Size = UDim2.new(1, showStatusPill and -160 or -92, 0, 17), Position = UDim2.fromOffset(14, desc and 7 or 11),
+            BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamSemibold,
             TextSize = 12, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
         }, card)
         local dLbl = nil
         if desc then
             dLbl = mk("TextLabel", {
-                Size = UDim2.new(1, -92, 0, 13), Position = UDim2.fromOffset(14, 25),
+                Size = UDim2.new(1, showStatusPill and -160 or -92, 0, 13), Position = UDim2.fromOffset(14, 26),
                 BackgroundTransparency = 1, Text = desc, Font = Enum.Font.Gotham,
                 TextSize = 10, TextColor3 = T.Muted, TextXAlignment = Enum.TextXAlignment.Left,
                 TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 9,
             }, card)
         end
-        local dots = mk("TextLabel", {
-            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -56, 0.5, 0),
-            Size = UDim2.fromOffset(22, 18), BackgroundTransparency = 1, Text = "•••",
-            Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.fromRGB(92, 92, 102), ZIndex = 9,
-        }, card)
+
+        local statusPill, statusStroke = nil, nil
+        if showStatusPill then
+            statusPill = mk("TextLabel", {
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -60, 0.5, 0),
+                Size = UDim2.fromOffset(74, 20),
+                BackgroundColor3 = Color3.fromRGB(18, 42, 34), BackgroundTransparency = 0.25,
+                Text = "● IDLE", Font = Enum.Font.GothamBold, TextSize = 9,
+                TextColor3 = Color3.fromRGB(132, 152, 174), Active = false, ZIndex = 9,
+            }, card)
+            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, statusPill)
+            statusStroke = mk("UIStroke", { Color = Color3.fromRGB(68, 226, 148), Thickness = 1, Transparency = 0.72 }, statusPill)
+        end
+
+        local dots = nil
+        if not showStatusPill then
+            dots = mk("TextLabel", {
+                AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -56, 0.5, 0),
+                Size = UDim2.fromOffset(22, 18), BackgroundTransparency = 1, Text = "•••",
+                Font = Enum.Font.GothamBold, TextSize = 10, TextColor3 = Color3.fromRGB(92, 108, 128), ZIndex = 9,
+            }, card)
+        end
+
         local track = mk("Frame", {
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0),
-            Size = UDim2.fromOffset(36, 18), BackgroundColor3 = Color3.fromRGB(34, 34, 40),
+            Size = UDim2.fromOffset(38, 20), BackgroundColor3 = Color3.fromRGB(34, 42, 56),
             BorderSizePixel = 0, ZIndex = 9,
         }, card)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, track)
         local knob = mk("Frame", {
             AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, 3, 0.5, 0),
-            Size = UDim2.fromOffset(12, 12), BackgroundColor3 = Color3.fromRGB(142, 142, 152),
+            Size = UDim2.fromOffset(14, 14), BackgroundColor3 = Color3.fromRGB(162, 176, 196),
             BorderSizePixel = 0, ZIndex = 10,
         }, track)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, knob)
@@ -4866,10 +5934,19 @@ do (function()
         local function sync(anim)
             local on = E.Config[cfgKey] == true
             local nt = getTheme()
-            local bgCol = on and nt.Accent or Color3.fromRGB(34, 34, 40)
-            local kCol = on and Color3.fromRGB(252, 248, 248) or Color3.fromRGB(130, 130, 140)
-            local tCol = on and nt.Text or Color3.fromRGB(178, 178, 188)
-            local kPos = on and UDim2.new(1, -15, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+            local bgCol = on and nt.Accent or Color3.fromRGB(34, 42, 56)
+            local kCol = on and Color3.fromRGB(255, 248, 242) or Color3.fromRGB(148, 162, 182)
+            local tCol = on and nt.Text or Color3.fromRGB(192, 206, 224)
+            local kPos = on and UDim2.new(1, -17, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)
+            if statusPill then
+                statusPill.Text = on and "● RUNNING" or "● IDLE"
+                statusPill.TextColor3 = on and Color3.fromRGB(86, 248, 162) or Color3.fromRGB(136, 154, 176)
+                statusPill.BackgroundColor3 = on and Color3.fromRGB(16, 48, 36) or Color3.fromRGB(22, 30, 44)
+                if statusStroke then
+                    statusStroke.Color = on and Color3.fromRGB(72, 242, 156) or Color3.fromRGB(86, 108, 134)
+                    statusStroke.Transparency = on and 0.25 or 0.72
+                end
+            end
             if anim then
                 tw(track, 0.20, { BackgroundColor3 = bgCol })
                 tw(knob, 0.24, { Position = kPos, BackgroundColor3 = kCol }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
@@ -4881,26 +5958,25 @@ do (function()
 
         card.MouseEnter:Connect(function()
             tw(card, 0.14, { BackgroundColor3 = getTheme().CardHover })
-            tw(stroke, 0.14, { Transparency = 0.55 })
-            tw(dots, 0.14, { TextColor3 = getTheme().Accent })
+            tw(stroke, 0.14, { Transparency = 0.38 })
+            if dots then tw(dots, 0.14, { TextColor3 = getTheme().Accent }) end
         end)
         card.MouseLeave:Connect(function()
             tw(card, 0.14, { BackgroundColor3 = getTheme().Card })
-            tw(stroke, 0.14, { Transparency = 0.80 })
-            tw(dots, 0.14, { TextColor3 = Color3.fromRGB(92, 92, 102) })
+            tw(stroke, 0.14, { Transparency = 0.65 })
+            if dots then tw(dots, 0.14, { TextColor3 = Color3.fromRGB(92, 108, 128) }) end
         end)
         local cardScale = mk("UIScale", { Scale = 1 }, card)
         card.MouseButton1Click:Connect(function()
             local newState = not (E.Config[cfgKey] == true)
             E.Config[cfgKey] = newState
-            -- Сочный микро-импульс карточки + коралловая вспышка + обновление ArrayList
-            cardScale.Scale = 0.972
-            tw(cardScale, 0.24, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+            cardScale.Scale = 0.98
+            tw(cardScale, 0.22, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
             stroke.Color = getTheme().Accent
-            stroke.Transparency = 0.20
+            stroke.Transparency = 0.18
             task.delay(0.22, function()
                 if stroke and stroke.Parent then
-                    tw(stroke, 0.24, { Color = getTheme().Stroke, Transparency = 0.80 })
+                    tw(stroke, 0.24, { Color = getTheme().Stroke, Transparency = 0.65 })
                 end
             end)
             sync(true)
@@ -4922,10 +5998,10 @@ do (function()
 
     local function AddSlider(page, title, cfgKey, minV, maxV, step, fmtFn)
         local T = getTheme()
-        local card = mk("Frame", {
+        local card = tagSectionItem(page, mk("Frame", {
             Size = UDim2.new(1, 0, 0, 56), BackgroundColor3 = T.Card, BackgroundTransparency = 0.16,
             BorderSizePixel = 0, LayoutOrder = nextOrder(page), ZIndex = 8,
-        }, page)
+        }, page))
         mk("UICorner", { CornerRadius = UDim.new(0, 11) }, card)
         local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.72 }, card)
         local tLbl = mk("TextLabel", {
@@ -5002,14 +6078,14 @@ do (function()
 
     local function AddButton(page, title, accentMode, onClick)
         local T = getTheme()
-        local btn = mk("TextButton", {
+        local btn = tagSectionItem(page, mk("TextButton", {
             Size = UDim2.new(1, 0, 0, 38),
             BackgroundColor3 = accentMode and T.Accent or T.Card,
             BackgroundTransparency = accentMode and 0.12 or 0.16,
             Text = title, Font = Enum.Font.GothamBold, TextSize = 12,
             TextColor3 = accentMode and Color3.fromRGB(8, 14, 24) or T.Text,
             AutoButtonColor = false, LayoutOrder = nextOrder(page), ZIndex = 8,
-        }, page)
+        }, page))
         mk("UICorner", { CornerRadius = UDim.new(0, 10) }, btn)
         local stroke = mk("UIStroke", { Color = accentMode and T.Accent or T.Stroke, Thickness = 1, Transparency = accentMode and 0.20 or 0.68 }, btn)
         btn.MouseEnter:Connect(function()
@@ -5039,29 +6115,37 @@ do (function()
         local listH = math.min(168, #options * 28 + 8)
         local openH = headerH + (hasSearch and 34 or 0) + listH + 8
 
-        local wrap = mk("Frame", {
+        local wrap = tagSectionItem(page, mk("Frame", {
             Size = UDim2.new(1, 0, 0, headerH), BackgroundColor3 = T.Card, BackgroundTransparency = 0.16,
             BorderSizePixel = 0, ClipsDescendants = true, LayoutOrder = nextOrder(page), ZIndex = 8,
-        }, page)
+        }, page))
         mk("UICorner", { CornerRadius = UDim.new(0, 11) }, wrap)
-        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.72 }, wrap)
+        local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.65 }, wrap)
         local head = mk("TextButton", { Size = UDim2.new(1, 0, 0, headerH), BackgroundTransparency = 1, Text = "", AutoButtonColor = false, ZIndex = 9 }, wrap)
         local tLbl = mk("TextLabel", {
-            Size = UDim2.new(0.46, 0, 1, 0), Position = UDim2.fromOffset(14, 0),
+            Size = UDim2.new(0.44, 0, 1, 0), Position = UDim2.fromOffset(14, 0),
             BackgroundTransparency = 1, Text = title, Font = Enum.Font.GothamSemibold,
             TextSize = 12, TextColor3 = T.Text, TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
         }, head)
+        local valPill = mk("Frame", {
+            AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0),
+            Size = UDim2.new(0.50, 0, 0, 28),
+            BackgroundColor3 = Color3.fromRGB(36, 26, 30), BackgroundTransparency = 0.18,
+            BorderSizePixel = 0, Active = false, ZIndex = 10,
+        }, head)
+        mk("UICorner", { CornerRadius = UDim.new(0, 8) }, valPill)
+        local valPillSt = mk("UIStroke", { Color = T.Accent, Thickness = 1.1, Transparency = 0.28 }, valPill)
         local vLbl = mk("TextLabel", {
-            Size = UDim2.new(0.50, -34, 1, 0), Position = UDim2.new(0.48, 0, 0, 0),
-            BackgroundTransparency = 1, Text = tostring(getVal()), Font = Enum.Font.GothamBold,
-            TextSize = 11, TextColor3 = T.Accent, TextXAlignment = Enum.TextXAlignment.Right,
-            TextTruncate = Enum.TextTruncate.AtEnd, ZIndex = 10,
-        }, head)
+            Size = UDim2.new(1, -28, 1, 0), Position = UDim2.fromOffset(10, 0),
+            BackgroundTransparency = 1, Text = tostring(getVal()), Font = Enum.Font.GothamSemibold,
+            TextSize = 11, TextColor3 = Color3.fromRGB(255, 224, 206), TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd, Active = false, ZIndex = 11,
+        }, valPill)
         local arrow = mk("TextLabel", {
-            Size = UDim2.fromOffset(22, headerH), Position = UDim2.new(1, -28, 0, 0),
+            Size = UDim2.fromOffset(20, 28), Position = UDim2.new(1, -22, 0, 0),
             BackgroundTransparency = 1, Text = "▾", Font = Enum.Font.GothamBold,
-            TextSize = 12, TextColor3 = T.Muted, ZIndex = 10,
-        }, head)
+            TextSize = 12, TextColor3 = T.Accent, Active = false, ZIndex = 11,
+        }, valPill)
 
         local searchBox = nil
         if hasSearch then
@@ -5136,10 +6220,10 @@ do (function()
 
     local function AddTextInput(page, title, placeholder, cfgKey, onCommit)
         local T = getTheme()
-        local card = mk("Frame", {
+        local card = tagSectionItem(page, mk("Frame", {
             Size = UDim2.new(1, 0, 0, 62), BackgroundColor3 = T.Card, BackgroundTransparency = 0.16,
             BorderSizePixel = 0, LayoutOrder = nextOrder(page), ZIndex = 8,
-        }, page)
+        }, page))
         mk("UICorner", { CornerRadius = UDim.new(0, 11) }, card)
         local stroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.72 }, card)
         local tLbl = mk("TextLabel", {
@@ -5177,72 +6261,59 @@ do (function()
     -- TAB 1: FARM
     do (function()
         local p = Pages.FARM
-        AddSection(p, "Быстрые пресеты", "Blue Hive • Грибы Pro • Полная синергия")
-        AddButton(p, "⚙ ПРИМЕНИТЬ КФГ (BLUE + ТИКЕТЫ / STAR TREAT)", true, function()
-            for k, v in pairs(E.DefaultConfig) do
-                if k ~= "AutoFarm" and k ~= "AutoDig" and k ~= "WebhookUrl" and k ~= "BgTheme" and k ~= "CustomBgSource" then
-                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
-                end
-            end
-            E.SaveConfig(); refreshAllControls()
-            E.Notify("КФГ (Blue + Тикеты) применён и сохранён!")
-        end)
-        AddButton(p, "★ ПРИМЕНИТЬ ОПТИМАЛЬНЫЙ BLUE HIVE ПРЕСЕТ", false, function()
-            for k, v in pairs(E.DefaultConfig) do
-                if k ~= "AutoFarm" and k ~= "AutoDig" and k ~= "WebhookUrl" and k ~= "BgTheme" and k ~= "CustomBgSource" then
-                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
-                end
-            end
-            E.SaveConfig(); refreshAllControls()
-            E.Notify("Blue Hive Пресет применён!")
-        end)
-        AddButton(p, "🍄 РЕЖИМ ОХОТЫ НА ГРИБЫ (PUFFSHROOM PRO)", false, function()
-            E.Config.AutoPuffshrooms = true
-            E.Config.LootAfterPuffshroom = true
-            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
-            E.Config.AutoSprinkler = true
-            E.Config.AutoOptimalSpeed = true
-            E.Config.DirectLowFly = true
-            E.Config.AutoLoot = true
-            E.Config.PrioritizeRareTokens = true
-            E.Config.UseConvertersInField = true
-            E.Config.EventLootSec = 10
-            E.Config.EventLootRadius = 58
-            E.SaveConfig(); refreshAllControls()
-            E.Notify("🍄 Режим Puffshroom Pro активирован!")
-        end)
-        AddButton(p, "🎫 МАКСИМУМ ТИКЕТОВ (MAX TICKETS PRESET)", false, function()
-            E.Config.AutoWealthClock = true
-            E.Config.AutoHoneystorm = true
-            E.Config.AutoBugRun = true
-            E.Config.BugRunIntervalMin = 10
-            E.Config.KillWerewolf = true
-            E.Config.KillSpider = true
-            E.Config.KillMantis = true
-            E.Config.KillScorpion = true
-            E.Config.KillRhino = true
-            E.Config.KillLadybug = true
-            E.Config.KillCocoCrab = true
-            E.Config.LootAfterBugRun = true
-            E.Config.AutoSprouts = true
-            E.Config.LootAfterSprout = true
-            E.Config.AutoPuffshrooms = true
-            E.Config.LootAfterPuffshroom = true
-            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
-            E.Config.AutoLoot = true
-            E.Config.PrioritizeRareTokens = true
-            E.Config.CollectLeaves = true
-            E.Config.CollectSparkles = true
-            E.Config.CollectFireflies = true
-            E.Config.AutoOptimalSpeed = true
-            E.Config.DirectLowFly = true
-            E.SaveConfig(); refreshAllControls()
-            E.Notify("🎫 Пресет МАКСИМУМ ТИКЕТОВ активирован!")
-        end)
+        AddSection(p, "Быстрые пресеты", "Blue Hive · Грибы Pro · Полная синергия", "FARM_PRESETS")
+        AddPresetGrid(p, {
+            {
+                id = "DEFAULT_BLUE",
+                icon = "⚙",
+                title = "ПРИМЕНИТЬ КФГ",
+                subtitle = "Blue + Тикеты / Star Treat",
+                badge = "🎄 ACTIVE",
+                idleBorder = Color3.fromRGB(248, 162, 108),
+                iconBg = Color3.fromRGB(98, 52, 42),
+            },
+            {
+                id = "BLUE_HIVE",
+                icon = "★",
+                title = "OPTIMAL BLUE HIVE",
+                subtitle = "Оптимальный Blue Hive пресет",
+                badge = "❄ RECOMMENDED",
+                idleBorder = Color3.fromRGB(118, 206, 248),
+                iconBg = Color3.fromRGB(26, 56, 86),
+                iconColor = Color3.fromRGB(255, 212, 86),
+            },
+            {
+                id = "PUFFSHROOM_PRO",
+                icon = "🍄",
+                title = "PUFFSHROOM PRO",
+                subtitle = "Режим охоты на грибы",
+                badge = "🍄 EVENT MODE",
+                idleBorder = Color3.fromRGB(152, 198, 232),
+                iconBg = Color3.fromRGB(36, 46, 66),
+            },
+            {
+                id = "MAX_TICKETS",
+                icon = "🎫",
+                title = "MAX TICKETS",
+                subtitle = "Максимум тикетов",
+                badge = "💎 FARM TIX",
+                idleBorder = Color3.fromRGB(108, 224, 248),
+                iconBg = Color3.fromRGB(24, 62, 82),
+            },
+            {
+                id = "HONEY_BLUEBERRY",
+                icon = "🫐",
+                title = "HONEY + BLUEBERRY",
+                subtitle = "Максимум мёда и голубики (Pine Tree + Blue Clay)",
+                badge = "🫐 BLUEBERRY",
+                idleBorder = Color3.fromRGB(114, 192, 255),
+                iconBg = Color3.fromRGB(24, 48, 86),
+            },
+        })
 
-        AddSection(p, "Основной фарм", "Двухрежимный полёт + чистый Auto-Dig без захвата мыши")
+        AddSection(p, "Основной фарм", "Двухрежимный полёт + чистый Auto-Dig", "FARM_MAIN")
         local _, syncAutoDig
-        local _, syncAutoFarm = AddToggle(p, "Авто-фарм (F1)", "Главный цикл — сам включает Авто-копание, полёт и спринклеры", "AutoFarm", function(on)
+        local _, syncAutoFarm = AddToggle(p, "Авто-фарм (F1)", "Главный цикл — авто-копание, полёт и спринклеры", "AutoFarm", function(on)
             if on then
                 E.Config.AutoDig = true
                 E.Farm.State = "GoField"
@@ -5258,7 +6329,7 @@ do (function()
                 E.Notify("Авто-фарм ОСТАНОВЛЕН")
             end
             if syncAutoDig then syncAutoDig(true) end
-        end)
+        end, true)
 
         E.ToggleAutoFarm = function()
             E.Config.AutoFarm = not E.Config.AutoFarm
@@ -5483,6 +6554,7 @@ do (function()
         onTheme(function(nt) bossCard.BackgroundColor3 = nt.Card; bcStroke.Color = nt.Stroke end)
 
         AddToggle(p, "⏰ Авто Wealth Clock (60 мин)", "Ходит к тикет-часам между циклами, жмёт E и собирает токены", "AutoWealthClockRun")
+        AddToggle(p, "🃏 Авто Memory Match (Все 4 автомата)", "Сам ходит к готовым Memory Match между циклами и запоминает пары", "AutoMemoryMatch")
         AddToggle(p, "🐻 Авто Tunnel Bear (48ч / 40ч48м)", "Заходит в туннель, кайтит до смерти и пылесосит весь дроп", "KillTunnelBear")
         AddToggle(p, "🪲 Авто King Beetle (24ч / 20ч24м)", "Кайтит по комнате возле Blue Flower и собирает весь дроп", "KillKingBeetle")
         AddToggle(p, "Gifted Vicious Bee (-15% КД мобов)", "Уменьшает КД Tunnel Bear до 40ч48м и King Beetle до 20ч24м", "GiftedViciousCD")
@@ -5490,6 +6562,7 @@ do (function()
         AddSlider(p, "Базовый КД Tunnel Bear (часы)", "TunnelBearCDHrs", 24, 48, 1, function(v) return tostring(math.floor(v)) .. " ч" end)
         AddSlider(p, "Базовый КД King Beetle (часы)", "KingBeetleCDHrs", 12, 24, 1, function(v) return tostring(math.floor(v)) .. " ч" end)
         AddButton(p, "⏰ СОБРАТЬ WEALTH CLOCK СЕЙЧАС", false, function() E.Farm.RunWealthClock(true) end)
+        AddButton(p, "🃏 СЫГРАТЬ MEMORY MATCH СЕЙЧАС", false, function() E.Farm.RunMemoryMatch(true) end)
         AddButton(p, "🐻 УБИТЬ TUNNEL BEAR СЕЙЧАС", false, function() E.Farm.RunTunnelBear(true) end)
         AddButton(p, "🪲 УБИТЬ KING BEETLE СЕЙЧАС", false, function() E.Farm.RunKingBeetle(true) end)
         AddButton(p, "↺ СБРОСИТЬ СОХРАНЁННЫЕ ТАЙМЕРЫ КД", false, function()
@@ -5770,12 +6843,12 @@ do (function()
     local function applyTheme(name)
         if THEMES[name] then E.Config.BgTheme = name end
         local T = getTheme()
-        MainWindow.BackgroundColor3 = T.Bg; MainStroke.Color = T.Stroke
-        MainStrokeGrad.Color = ColorSequence.new(T.Accent, T.Accent2)
+        WindowShell.BackgroundColor3 = T.Bg; MainStroke.Color = T.Stroke
+        MainStrokeGrad.Color = ColorSequence.new(T.Accent2, T.Stroke)
         Blob1.BackgroundColor3 = T.Blob1; Blob2.BackgroundColor3 = T.Blob2
         TopBar.BackgroundColor3 = T.Side; TopSep.BackgroundColor3 = T.Stroke
-        BrandTitle.TextColor3 = T.Text; VersionPill.BackgroundColor3 = T.Accent
-        VersionPill.TextColor3 = T.Accent; VersionStroke.Color = T.Accent
+        BrandTitle.TextColor3 = T.Text
+        VersionPill.TextColor3 = T.Accent2; VersionStroke.Color = T.Accent
         BreadcrumbLbl.TextColor3 = T.Muted; LivePill.BackgroundColor3 = T.Card
         LivePillStroke.Color = T.Stroke; StatusLbl.TextColor3 = T.Text
         MinBtn.BackgroundColor3 = T.Card; Sidebar.BackgroundColor3 = T.Side
@@ -5792,17 +6865,31 @@ do (function()
 
     do (function()
         local p = Pages.VISUAL
-        AddSection(p, "Тема Liquid Glass", "7 фирменных палитр с мгновенным переключением")
+        AddSection(p, "Зимнее оформление (Winter Edition)", "Гирлянда, сосульки и падающий снег — можно отключить для макс. FPS", "VISUAL_WINTER")
+        AddToggle(p, "Зимний декор (гирлянда, сосульки, сугробы)", "Не блокирует клики — отключай при необходимости", "WinterDecor", function(on)
+            WinterDecorLayer.Visible = on
+            refreshAllControls()
+            selectTab(ActiveTabId)
+        end)
+        AddToggle(p, "Падающий снег внутри окна", "Плавный 60 FPS снег (выкл = экономия ресурсов)", "WinterSnow", function(on)
+            if not on and E.Config.LiveBgPreset == "WinterSnow" then
+                LiveFxLayer.Visible = false
+            elseif on then
+                applyLiveBgPreset()
+            end
+        end)
+
+        AddSection(p, "Тема Liquid Glass", "9 фирменных палитр с мгновенным переключением", "VISUAL_THEME")
         AddDropdown(p, "Активная тема", THEME_ORDER,
             function() return E.Config.BgTheme end,
             function(v) applyTheme(v); applyLiveBgPreset(); E.Notify("Тема: " .. v) end
         )
         AddSlider(p, "Прозрачность стекла", "BgOpacity", 0.02, 0.42, 0.02, function(v)
-            MainWindow.BackgroundTransparency = v
+            WindowShell.BackgroundTransparency = v
             return string.format("%d%%", math.floor(v * 100))
         end)
 
-        AddSection(p, "Встроенные живые 60 FPS фоны (РАБОТАЮТ СРАЗУ БЕЗ ПАПОК!)")
+        AddSection(p, "Встроенные живые 60 FPS фоны (РАБОТАЮТ СРАЗУ БЕЗ ПАПОК!)", nil, "VISUAL_BG")
         AddDropdown(p, "Живой фон", LIVE_BG_PRESETS,
             function() return E.Config.LiveBgPreset end,
             function(v)
@@ -5812,7 +6899,7 @@ do (function()
             end
         )
         AddButton(p, "▶ СЛЕДУЮЩИЙ ЖИВОЙ ФОН (60 FPS)", true, function()
-            local cur, ci = E.Config.LiveBgPreset or "OceanBiolum", 1
+            local cur, ci = E.Config.LiveBgPreset or "WinterSnow", 1
             for i, n in ipairs(LIVE_BG_PRESETS) do if n == cur then ci = i; break end end
             local nxt = LIVE_BG_PRESETS[(ci % #LIVE_BG_PRESETS) + 1]
             E.Config.CustomBgSource = ""
@@ -5820,7 +6907,7 @@ do (function()
             E.Notify("Живой фон: " .. nxt)
         end)
 
-        AddSection(p, "Свой фон по ссылке (URL) или Asset ID")
+        AddSection(p, "Свой фон по ссылке (URL) или Asset ID", nil, "VISUAL_CUSTOM")
         AddTextInput(p, "Прямая https:// ссылка или rbxassetid://", "https://...png или rbxassetid://...", "CustomBgSource", applyCustomBg)
         AddButton(p, "ОЧИСТИТЬ СВОЙ ФОН (ВЕРНУТЬ ЖИВОЙ 60 FPS)", false, function()
             E.Config.CustomBgSource = ""
@@ -5831,20 +6918,46 @@ do (function()
         AddSlider(p, "Строки спрайтшита", "SpriteRows", 1, 16, 1, function(v) return tostring(math.floor(v)) end)
         AddSlider(p, "FPS анимации", "GifFps", 4, 30, 1, function(v) return tostring(math.floor(v)) .. " FPS" end)
 
-        AddSection(p, "Конфигурация")
+        AddSection(p, "Конфигурация", nil, "VISUAL_CFG")
         AddButton(p, "СБРОСИТЬ ВСЕ НАСТРОЙКИ ПО УМОЛЧАНИЮ", false, function()
             for k, v in pairs(E.DefaultConfig) do
-                E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
+                if k == "PlanterSlots" then
+                    E.Config[k] = E.CloneSlots(v)
+                elseif k == "CollapsedSections" then
+                    E.Config[k] = {}
+                else
+                    E.Config[k] = v
+                end
             end
-            applyTheme(E.Config.BgTheme); applyCustomBg(); E.SaveConfig(); refreshAllControls()
+            WinterDecorLayer.Visible = E.Config.WinterDecor ~= false
+            MainWindow.Position = UDim2.fromScale(0.5, 0.5)
+            savedWinPos = MainWindow.Position
+            applyTheme(E.Config.BgTheme); applyCustomBg(); applyLiveBgPreset(); E.SaveConfig(); refreshAllControls()
             E.Notify("Настройки сброшены по умолчанию!")
         end)
     end)() end
 
-    -- Hotkeys
+    -- Hotkeys: Ctrl+K (Поиск), Esc (Очистить поиск / Скрыть), Insert/RightShift (HUD), F1 (Фарм), F3 (AFK)
     E.Janitor:Add(S.UserInputService.InputBegan:Connect(function(inp, gp)
-        if gp or not E.Alive() then return end
-        if inp.KeyCode == Enum.KeyCode.RightShift then
+        if not E.Alive() then return end
+        local ctrlDown = S.UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or S.UserInputService:IsKeyDown(Enum.KeyCode.RightControl)
+        if ctrlDown and inp.KeyCode == Enum.KeyCode.K then
+            if not MainWindow.Visible then toggleWindowVisible() end
+            task.defer(function()
+                if SearchBar and SearchBar.Parent then SearchBar:CaptureFocus() end
+            end)
+            return
+        end
+        if inp.KeyCode == Enum.KeyCode.Escape then
+            if SearchBar:IsFocused() or SearchBar.Text ~= "" then
+                SearchBar.Text = ""
+                pcall(function() SearchBar:ReleaseFocus() end)
+                applySearchFilter()
+                return
+            end
+        end
+        if gp then return end
+        if inp.KeyCode == Enum.KeyCode.RightShift or inp.KeyCode == Enum.KeyCode.Insert then
             toggleWindowVisible()
         elseif inp.KeyCode == Enum.KeyCode.F1 then
             E.ToggleAutoFarm()
@@ -5853,7 +6966,7 @@ do (function()
         end
     end))
 
-    -- Live Visual Animator Loop
+    -- Live Visual Animator Loop (снег, гирлянда, адаптивный масштаб)
     E.Janitor:Spawn("VisualAnimator", function()
         local t, frameIdx, lastFrame = 0, 0, os.clock()
         while E.Alive() do
@@ -5864,8 +6977,15 @@ do (function()
                 Blob2.Position = UDim2.fromScale(0.78 + math.cos(t * 0.40) * 0.08, 0.76 + math.sin(t * 0.32) * 0.08)
                 TopLogoParts.diamond.Rotation = 45 + math.sin(t * 1.4) * 6
 
-                if LiveFxLayer.Visible then
-                    local mode = E.Config.LiveBgPreset or "OceanBiolum"
+                if WinterDecorLayer.Visible then
+                    for _, b in ipairs(WinterFairyBulbs) do
+                        b.glow.BackgroundTransparency = 0.56 + math.sin(t * 2.6 + b.phase) * 0.22
+                    end
+                end
+
+                local showSnow = LiveFxLayer.Visible and (E.Config.LiveBgPreset ~= "WinterSnow" or E.Config.WinterSnow ~= false)
+                if showSnow then
+                    local mode = E.Config.LiveBgPreset or "WinterSnow"
                     for _, pt in ipairs(LiveParticles) do
                         if mode == "OceanBiolum" then
                             pt.y = pt.y - pt.vy * dt * 0.65
@@ -5892,8 +7012,8 @@ do (function()
                             pt.y = 0.5 + math.sin(ang) * rad * 0.82
                             pt.frame.BackgroundTransparency = 0.28 + math.sin(t * 3.0 + pt.phase) * 0.25
                         elseif mode == "WinterSnow" then
-                            pt.y = pt.y + (0.09 + pt.vy * 0.9) * dt
-                            pt.x = pt.x + math.sin(t * 1.3 + pt.phase) * 0.02 * dt
+                            pt.y = pt.y + (0.07 + pt.vy * 0.85) * dt
+                            pt.x = pt.x + math.sin(t * 1.2 + pt.phase) * 0.018 * dt
                             if pt.y > 1.05 then pt.y = -0.05; pt.x = math.random() end
                         end
                         pt.frame.Position = UDim2.fromScale(pt.x, pt.y)
@@ -5933,15 +7053,17 @@ do (function()
                 StatusLbl.Text = string.format("%s  •  %d%%  •  %s/h", string.upper(tostring(E.Farm.State)), pct, E.FmtShort(perHr))
                 StatusDot.BackgroundColor3 = E.Config.AutoFarm and Color3.fromRGB(64, 242, 160) or Color3.fromRGB(115, 130, 155)
                 FootTopLbl.Text = string.format("POLLEN  %d%%", pct)
+                FootCapLbl.Text = string.format("%d%% (%s / %s)", pct, E.FmtShort(pol), E.FmtShort(cap))
                 tw(FootBarFill, 0.25, { Size = UDim2.new(ratio, 0, 1, 0) })
 
-                -- Обновление Bottom-Left Watermark HUD (пассивный FPS, Ping, Time, Pollen/h)
+                -- Обновление Bottom-Left Watermark HUD и нижней строки телеметрии (FPS, Ping, WINTER v3.2)
                 local fps = math.max(1, math.floor(liveFps or 60))
                 local pingMs = 0
                 pcall(function()
                     local st = game:GetService("Stats")
                     pingMs = math.floor(st.Network.ServerStatsItem["Data Ping"]:GetValue())
                 end)
+                BottomTelemetryLbl.Text = string.format("FPS: %d  •  PING: %dms  •  WINTER v3.2", fps, pingMs)
                 WmText.Text = string.format("aqumae  |  %s  |  %dfps  |  %dms  |  %s", S.LocalPlayer.Name, fps, pingMs, os.date("%H:%M:%S"))
                 WmSubText.Text = string.format("%s  •  %d%% Pollen  •  %s/h", string.upper(tostring(E.Farm.State)), pct, E.FmtShort(perHr))
                 tw(WmBarFill, 0.25, { Size = UDim2.new(ratio, 0, 1, 0) })
@@ -6035,7 +7157,7 @@ do (function()
         local spStroke = mk("UIStroke", { Color = T.Accent, Thickness = 1.5, Transparency = 0.20 }, splash)
         mk("UIGradient", { Color = ColorSequence.new(T.Accent2, T.Accent), Rotation = 35 }, spStroke)
 
-        local sLogo, sParts = createLogoMark(splash, 52, UDim2.fromOffset(24, 24))
+        local sLogo = createLogoMark(splash, 52, UDim2.fromOffset(24, 24))
         sLogo.ZIndex = 92
 
         mk("TextLabel", {
@@ -6083,9 +7205,10 @@ do (function()
         pcall(function() splash:Destroy() end)
 
         if not E.Alive() then return end
-        MainScale.Scale = 0.88
+        local targetSc = getResponsiveScale()
+        MainScale.Scale = targetSc * 0.88
         MainWindow.Visible = true
-        tw(MainScale, 0.36, { Scale = 1.0 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+        tw(MainScale, 0.36, { Scale = targetSc }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
         -- Каскадный выезд Bottom-Left HUD, Top-Center Now Playing и Top-Right Neon ArrayList
         tw(WatermarkPill, 0.38, { Position = UDim2.new(0, 14, 1, -78) }, Enum.EasingStyle.Quint, Enum.EasingDirection.Out)
         task.delay(0.06, function()
