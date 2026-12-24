@@ -373,7 +373,7 @@ do (function()
         LiveBgPreset = "WinterSnow",
         WinterDecor = true,
         WinterSnow = true,
-        ActivePreset = "DEFAULT_BLUE",
+        ActivePreset = "HONEY_BLUEBERRY",
         WindowPosX = 0,
         WindowPosY = 0,
         CollapsedSections = {},
@@ -431,166 +431,95 @@ do (function()
     end
 
     E.LoadConfig()
+    if E.Config.ActivePreset ~= "HONEY_BLUEBERRY" then
+        E.Config.ActivePreset = "HONEY_BLUEBERRY"
+    end
 
     E.UI = { RefreshAll = function() end }
 
-    -- Единый хук применения пресетов (обновляет состояние, конфиг, поле/паттерн и UI)
+    -- Единый хук применения пресета (оставлен только конфиг на голубику и максимальный фарм)
     function E.ApplyPreset(presetId)
-        local id = tostring(presetId or "DEFAULT_BLUE")
-        local keepKeys = {
-            AutoFarm = true, AutoDig = true, BlackScreenAFK = true,
-            WebhookUrl = true, BgTheme = true, LiveBgPreset = true,
-            WinterDecor = true, WinterSnow = true, CustomBgSource = true,
-            WindowPosX = true, WindowPosY = true, CollapsedSections = true,
-            BgOpacity = true, NowPlayingTrack = true, NowPlayingArtist = true,
-        }
-
-        local notifyMsg = nil
-        if id == "DEFAULT_BLUE" then
-            for k, v in pairs(E.DefaultConfig) do
-                if not keepKeys[k] then
-                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
-                end
-            end
-            notifyMsg = "⚙ КФГ (Blue + Тикеты / Star Treat) применён!"
-        elseif id == "BLUE_HIVE" then
-            for k, v in pairs(E.DefaultConfig) do
-                if not keepKeys[k] then
-                    E.Config[k] = (k == "PlanterSlots") and E.CloneSlots(v) or v
-                end
-            end
-            E.Config.SelectedField = "Pine Tree Forest"
-            E.Config.FarmPattern = "Pine Tree Kettle (Blue)"
-            E.Config.FarmUnderClouds = true
-            E.Config.FarmUnderBalloon = true
-            E.Config.BalloonReturn = true
-            E.Config.WaitHiveBalloon = true
-            E.Config.AutoBlueBooster = true
-            E.Config.AutoBlueDisp = true
-            E.Config.PopBubbles = true
-            notifyMsg = "★ Оптимальный Blue Hive пресет применён!"
-        elseif id == "PUFFSHROOM_PRO" then
-            E.Config.AutoPuffshrooms = true
-            E.Config.LootAfterPuffshroom = true
-            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
-            E.Config.AutoSprinkler = true
-            E.Config.AutoOptimalSpeed = true
-            E.Config.DirectLowFly = true
-            E.Config.AutoLoot = true
-            E.Config.PrioritizeRareTokens = true
-            E.Config.UseConvertersInField = true
-            E.Config.EventLootSec = 10
-            E.Config.EventLootRadius = 58
-            notifyMsg = "🍄 Режим Puffshroom Pro активирован!"
-        elseif id == "MAX_TICKETS" then
-            E.Config.AutoWealthClock = true
-            E.Config.AutoWealthClockRun = true
-            E.Config.AutoMemoryMatch = true
-            E.Config.AutoHoneystorm = true
-            E.Config.AutoBugRun = true
-            E.Config.BugRunIntervalMin = 10
-            E.Config.KillWerewolf = true
-            E.Config.KillSpider = true
-            E.Config.KillMantis = true
-            E.Config.KillScorpion = true
-            E.Config.KillRhino = true
-            E.Config.KillLadybug = true
-            E.Config.KillCocoCrab = true
-            E.Config.LootAfterBugRun = true
-            E.Config.AutoSprouts = true
-            E.Config.LootAfterSprout = true
-            E.Config.AutoPuffshrooms = true
-            E.Config.LootAfterPuffshroom = true
-            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
-            E.Config.AutoLoot = true
-            E.Config.PrioritizeRareTokens = true
-            E.Config.CollectLeaves = true
-            E.Config.CollectSparkles = true
-            E.Config.CollectFireflies = true
-            E.Config.AutoOptimalSpeed = true
-            E.Config.DirectLowFly = true
-            notifyMsg = "🎫 Пресет MAX TICKETS активирован!"
-        elseif id == "HONEY_BLUEBERRY" then
-            E.Config.SelectedField = "Pine Tree Forest"
-            E.Config.FarmPattern = "Pine Tree Kettle (Blue)"
-            E.Config.FarmUnderClouds = true
-            E.Config.FarmUnderBalloon = true
-            E.Config.StandInMarks = true
-            E.Config.AutoSprinkler = true
-            E.Config.BalloonReturn = true
-            E.Config.BalloonMinutes = 15
-            E.Config.StepFlames = false
-            E.Config.PreciseTargets = false
-            E.Config.ConvertAt = 95
-            E.Config.WaitHiveBalloon = true
-            E.Config.UseConvertersInField = true
-            E.Config.AutoHoneysuckle = true
-            E.Config.AutoCoconut = true
-            E.Config.AutoMicro = false
-            E.Config.AutoClaimHive = true
-            E.Config.AutoPlanters = true
-            E.Config.PlanterHarvestMode = "100% Full"
-            E.Config.PlanterLootSweep = true
-            E.Config.PlanterSlots = E.CloneSlots({
-                { enabled = true,  planter = "Blue Clay",  field = "Pine Tree Forest" },
-                { enabled = true,  planter = "Tacky",      field = "Blue Flower Field" },
-                { enabled = true,  planter = "Hydroponic", field = "Bamboo Field" },
-                { enabled = false, planter = "Ticket",     field = "Pine Tree Forest" },
-                { enabled = false, planter = "Plastic",    field = "Blue Flower Field" },
-                { enabled = false, planter = "Paper",      field = "Pine Tree Forest" },
-                { enabled = false, planter = "Pesticide",  field = "Bamboo Field" },
-                { enabled = false, planter = "Candy",      field = "Pine Tree Forest" },
-                { enabled = false, planter = "Petal",      field = "Pine Tree Forest" },
-            })
-            E.Config.AutoLoot = true
-            E.Config.LootRadius = 65
-            E.Config.CollectTokens = true
-            E.Config.PrioritizeRareTokens = true
-            E.Config.PopBubbles = true
-            E.Config.CatchCoconuts = true
-            E.Config.CollectLeaves = true
-            E.Config.CollectSparkles = true
-            E.Config.CollectFireflies = true
-            E.Config.CollectFuzzBombs = true
-            E.Config.AutoBugRun = true
-            E.Config.BugRunIntervalMin = 15
-            E.Config.KillRhino = true
-            E.Config.KillMantis = true
-            E.Config.KillWerewolf = true
-            E.Config.KillSpider = true
-            E.Config.KillScorpion = true
-            E.Config.KillLadybug = false
-            E.Config.KillMondo = false
-            E.Config.KillCocoCrab = false
-            E.Config.KillKingBeetle = true
-            E.Config.KillTunnelBear = true
-            E.Config.LootAfterBugRun = true
-            E.Config.AutoSprouts = true
-            E.Config.LootAfterSprout = true
-            E.Config.AutoPuffshrooms = true
-            E.Config.LootAfterPuffshroom = true
-            E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
-            E.Config.AutoVicious = false
-            E.Config.EventLootSec = 12
-            E.Config.EventLootRadius = 65
-            E.Config.AutoBlueBooster = true
-            E.Config.AutoRedBooster = false
-            E.Config.AutoMtnBooster = false
-            E.Config.AutoBlueDisp = true
-            E.Config.AutoRedDisp = false
-            E.Config.AutoHoneyDisp = true
-            E.Config.AutoHoneystorm = true
-            E.Config.AutoWealthClock = true
-            E.Config.AutoTreatDisp = true
-            E.Config.AutoGlueDisp = true
-            E.Config.AutoCocoDisp = true
-            E.Config.EnableSpeed = true
-            E.Config.AutoOptimalSpeed = true
-            E.Config.DirectLowFly = true
-            notifyMsg = "🫐 Пресет HONEY + BLUEBERRY применён и сохранён!"
-        else
+        local id = "HONEY_BLUEBERRY"
+        if presetId ~= nil and tostring(presetId) ~= id then
             return false
         end
+
+        E.Config.SelectedField = "Pine Tree Forest"
+        E.Config.FarmPattern = "Pine Tree Kettle (Blue)"
+        E.Config.FarmUnderClouds = true
+        E.Config.FarmUnderBalloon = true
+        E.Config.StandInMarks = true
+        E.Config.AutoSprinkler = true
+        E.Config.BalloonReturn = true
+        E.Config.BalloonMinutes = 15
+        E.Config.StepFlames = false
+        E.Config.PreciseTargets = false
+        E.Config.ConvertAt = 95
+        E.Config.WaitHiveBalloon = true
+        E.Config.UseConvertersInField = true
+        E.Config.AutoHoneysuckle = true
+        E.Config.AutoCoconut = true
+        E.Config.AutoMicro = false
+        E.Config.AutoClaimHive = true
+        E.Config.AutoPlanters = true
+        E.Config.PlanterHarvestMode = "100% Full"
+        E.Config.PlanterLootSweep = true
+        E.Config.PlanterSlots = E.CloneSlots({
+            { enabled = true,  planter = "Blue Clay",  field = "Pine Tree Forest" },
+            { enabled = true,  planter = "Tacky",      field = "Blue Flower Field" },
+            { enabled = true,  planter = "Hydroponic", field = "Bamboo Field" },
+            { enabled = false, planter = "Ticket",     field = "Pine Tree Forest" },
+            { enabled = false, planter = "Plastic",    field = "Blue Flower Field" },
+            { enabled = false, planter = "Paper",      field = "Pine Tree Forest" },
+            { enabled = false, planter = "Pesticide",  field = "Bamboo Field" },
+            { enabled = false, planter = "Candy",      field = "Pine Tree Forest" },
+            { enabled = false, planter = "Petal",      field = "Pine Tree Forest" },
+        })
+        E.Config.AutoLoot = true
+        E.Config.LootRadius = 65
+        E.Config.CollectTokens = true
+        E.Config.PrioritizeRareTokens = true
+        E.Config.PopBubbles = true
+        E.Config.CatchCoconuts = true
+        E.Config.CollectLeaves = true
+        E.Config.CollectSparkles = true
+        E.Config.CollectFireflies = true
+        E.Config.CollectFuzzBombs = true
+        E.Config.AutoBugRun = true
+        E.Config.BugRunIntervalMin = 15
+        E.Config.KillRhino = true
+        E.Config.KillMantis = true
+        E.Config.KillWerewolf = true
+        E.Config.KillSpider = true
+        E.Config.KillScorpion = true
+        E.Config.KillLadybug = false
+        E.Config.KillMondo = false
+        E.Config.KillCocoCrab = false
+        E.Config.KillKingBeetle = true
+        E.Config.KillTunnelBear = true
+        E.Config.LootAfterBugRun = true
+        E.Config.AutoSprouts = true
+        E.Config.LootAfterSprout = true
+        E.Config.AutoPuffshrooms = true
+        E.Config.LootAfterPuffshroom = true
+        E.Config.PuffshroomPriority = "Редкость + Макс. Lvl"
+        E.Config.AutoVicious = false
+        E.Config.EventLootSec = 12
+        E.Config.EventLootRadius = 65
+        E.Config.AutoBlueBooster = true
+        E.Config.AutoRedBooster = false
+        E.Config.AutoMtnBooster = false
+        E.Config.AutoBlueDisp = true
+        E.Config.AutoRedDisp = false
+        E.Config.AutoHoneyDisp = true
+        E.Config.AutoHoneystorm = true
+        E.Config.AutoWealthClock = true
+        E.Config.AutoTreatDisp = true
+        E.Config.AutoGlueDisp = true
+        E.Config.AutoCocoDisp = true
+        E.Config.EnableSpeed = true
+        E.Config.AutoOptimalSpeed = true
+        E.Config.DirectLowFly = true
 
         E.Config.ActivePreset = id
         E.Farm.StepIdx = 0
@@ -599,7 +528,7 @@ do (function()
         if E.UI and type(E.UI.RefreshAll) == "function" then
             pcall(E.UI.RefreshAll)
         end
-        if notifyMsg then E.Notify(notifyMsg) end
+        E.Notify("Пресет HONEY + BLUEBERRY применён и сохранён!")
         return true
     end
 
@@ -4200,6 +4129,100 @@ do (function()
         return S.PlayerGui
     end
 
+    -- // MODULE 9A: EMBEDDED HIGH-RES WINTER PNG ASSET PACK (ZERO EMOJIS!)
+    local WINTER_ASSETS_B64 = {
+        decor_card_frost = "iVBORw0KGgoAAAANSUhEUgAAARgAAABECAYAAABatSq0AAAJtklEQVR42u3dS2xc1R0G8O9/zr0zY9eOmwSHOCEhqBUSxAFTwwIhKqGqKlIfgBDZodJF1YplURddIEMlUKW2EuqyQkUUdYGRKlSpYlV5h6gaEttxQLyaNImTEHseHns8ftx7vi4844ydsTOObEji77exMnce18c53/2f/70zY2gBSVes4oAZ3ByAHMDKAqYDwUIV8917wYlLlwwAetxewx5gD+RmcHnVvwPA8QvgoX2IZqcQoQvgFIgYbRmHbP1+OYAL84gyXZjcaVYiaWZGjag0spYC5hjjpB8/shRZAAEecQh4kkAuEPsAuPpdEyIBwDQgYGnD0ms4DfYNIdR/BJCg984McAwAHOgB7wwZM+QNmAJAEG3O8B9zOFn7SwYCwYC2FDieNTtF0plZ0ABLo6iVO73Uj7Twr+lPQmTeE/SR+cO74zTjkbtnp/+xEdkUIcTOuUOd/qBz8FmHDhiwGJBYLXCIAGfOWk62LcbNSuCbI1cIgM7gDLDInI8M0WLAXBIwBwRzdP7yfLg8UeFEOeHwmdLimBnMDL6waOfPFpIvU4N5gkkEIknikIkmauOk6kWus4Ih7c+fTO+OXKcB06guOD9T9UcSSzMLid1NZ55c+s/bnbMeb4z7uzN7owjxXR3+gHfwsUMHCEuJRQBMiRVHO7NNn8tk7bDc5LemAc4BDgaSzV/b7EoltoX7uWX5SdR+T4MZUA+UagCSfDXk8/MsXqyE6c/LaT7rEBnMzSQsTM2nlax3lyIXLjvvGZI0jjLx2d25+Yvzs2bZdhIzQIjMhd0d07/Yb7OaSrIlB+hPyezkObjzOAeUs/70XOcDiC1TqYb7YMzsafN7I29R3+6oJ+MQ37ljKXAyhg4YDFya8Emt0oEtlRYpEWpBsG4FYoAzwJldOYKSgDN4Z/AA6K5eIbg0YG4xYM45GMKaz20Z39p+1gdz6aW/5kDBUtWxMlDSfH4exYuVUP5vOZlKUpaL86xkY3e2zduFJAHgEWWIM72+dPEHfT0VTQ/5mgKGNlA76r+8xrp76PTp3ETlUHR6rrpW4OyLHFwg6D3cXR3+oHNLvYDGie3WKL3XDAoHGhDl58Lkl7OcjB0iYmX4xB7+3HQofjGVFrLeIoJXvUYIQByZa3U/6wGUhloPauuChwQIBoO5jQeKc2czcTphiM987/bs+EP7bXattc0Al7L5o3dgg88g1Jq4dmV1SQPU2JWvrMWwdvA0DRxYxKUKw+1uxz5ncAzGxonNNQJm/aCgryyyWJ63krPg6NzycxjBwJDJRO5/bd4uJACQrNGdMrjqXLi/lf2sB9ChDn+wWYW2OnisWT+IqC/AVmyvV2r1IKlXZrWA3Vig3GGzq+P06iCpjZTIjRUwGwucrD9k9aXVZ3OdDwAWOQ+umNiuecCsFRTOkwEWZzI48/CO3DgAnMe55cd1pwc4nYH7SYt9g5b3sxZA3e3W06xCWx08qyuzQFgtTIM1LO0aKrVqAJLiXMhfnOWktxDF3rnz5VD4YjopbyRQnhmkV5DILRAwG19aNZ3YTWw0KNZbAqxnQ/u5uge1TvCsrsxCAHMRMh2xtU9UWYwcPAHWK7XlIKGVS1WWzMMYQhx5dybn00kFiihgWgieVif2ekGxds/gyutd30RrfT+vGTyrK7MARBGiNrO2csKyN1hoqNQag+TR27LnAWDSw55o0kNRoIgCZpOC6caaQK01v5tXZgdQySM7bXM7H9yVu1Rf2tUrtSfWacYqUES2NdoA6VpZkq3nmUF6crn/a1j/LL6IyIpTY7YyQBorNREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREcFX9EWjNDZ83TFJ1/DNoyIiIiI3WOUCAMN59o6W2F+/fbTE/uE8exvvcy1OwykiTULGpzkUEPDLcbJ9nGw34uduFyZq4dJSwGg9JSJrGi3ySToEMzhL0Hlkl721kccrYERkeWlkZjxGxrkpHE0SZBEhi4BHDSj7RbwEYMbvgaWnMN/bawvXes5IwyoizfLGexiAYjB8DqA/zeLXBrhQwk5/AG8DeI+kN7NUFYzINjY4SH/0KAJgXJUjNjgId/Ro85A4Mcn9zuFXZqgGIm7fiVdSgCkw32vXrmBERK5aKh0j47ExZoaLfG1sij8FgJEi/zRa5M90FklElh0j4+ESH3+fbGu4gM4A4H2ybbjEx4+R8fKyxoz9QHL4MBYD8cZcincBwIjXGXAbSa9RFRGQ9CTtZInPjxT5XMNtvlaVPHeyxOdrobPpwaEKRuTWFsyMaRfeJND3AbnDzFIzSz8gdxDoS7vwppkRQFj94IGGtwdcz9sEFDAitzAzI0nfZ1Yx4kRbEU/Vt7UV8ZQRJ/rMKrWzQVz9+JfNQv32ZtsVMCLb1OCVpZCR9LYT/zDDQ/Urc2HoXwTerVUmRENvZtMCTn8Gke3jozKfWiRSMzgjdhzpsr9uaQWlIRe5OQyQ7iWA6y1VGq/GzUzhaEiQjWKkIcARoBlyIeC7Zij7haUrc7EHSADiEhDtheEUFlq5SlcBI4Lte7l/Y8CkAeYdjEASAr4NoN8Mn4GIAYAAAQQCXbHD24e77JpX6SpgRG6hj08YK+I+W8QXvbfbDEn78ENE0X5k+nqsspHnGynwj3RIEDCbVPH7b2Tg0wAmAdzsCkZNXpEbn73zDlwAnk1jPF0/oxPdhaejNhyuf9oc1mjyDpJ+jMwAwMkCnzVgKjqPF81wT6YTB+/ptune222mr8cqvWYzmxUuInITGCIjkn5kmkdGC3xjYIDu00nuGC3yhdrHWK77UZb17WNl3jtS4OunyRwAnCzzkZE8Xx0ic7Uw0lkkke1stMAf0nC3RRiPDJ/f22HHW1hiOTMLowX+zjxOHemyt4bI6DGzZKTAPxhw4r5d9rfN6LlAH9cggpul9+LMLIwV2ZcQDxswC4ccA77vEgwtfBP//HiCnfX+Sd9ezGLVGab6cxwv8H4YDszP4Lf1615I2qlp/CVN8OJYie+ZWaHeJFbAiGwnDgRhIUXJGf5N4BEr4Y6FCM4A7wyVoTN48TFgblVIEADaI4wnC3jlwf02W9uekrTeHfbRcJ4fJsSdAAq1VQ21RBLZhk5+yW+FGC8YMUyPblbxWjaCm08QmlUwrZ7W1siKbON3RA8NMTp+gd0jBf59dIoPA8BIka+OFPmdVoNkoMmZptpGg77vSGT79mIAYLjIB4bzfAFYOgU9NsO+0QJ/M0ZmuFZ4iIhcz4V3ADBOtuvbFkVkM5JlxVJGwSIiWx86IiLb0f8BijYJmWqF2mgAAAAASUVORK5CYII=",
+        decor_garland = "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",
+        decor_snow_br = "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",
+        decor_snow_tl = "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",
+        decor_snow_tr = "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",
+        ico_bee = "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",
+        ico_berry = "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",
+        ico_boost = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAGn0lEQVR42u2az48c1RHHP9U9s7v22lls1gZs4QSIE5EQOZYiAZYJkn9wiBUihJQ/ACIOkUCKFEUcfcklEUSCA4dIcMhhcwgXFBLJyAghoWAB5rcIkAVibMtrZDy7BmaXmX7fHKba+zw7szPLtHcn4ymp1b3T2/2qvq/qW/XqNQxlKEMZylCGsiYiySTZFWt8q+srxfjUz/dK+r1fl64U4xN3/Wskzagh+2NgrpTZP+LGZ5LOOCAmKRlk40t+PuzG1yTV/frIQHtBNPMH3eDc8BwISTo8kHzQFPdnJAV3/VhyQA4OnCe0iPu6lkrmwAwWH7SJ+3YyWHzQIe7byWDwQZdx38kT/n/5oJu4D34MHB90ivsQGkcMRBYGhA86xX1seLWW6cuv65cAsdp8YEXHPSBgK/CmnwUkjftgBtPnqrw4XeFkZZ4gmBwvc+u3J/jJ9RvRUqUyIAXuMrPnJKVmlvUtAGYWJD0HHIiUv2j8K5/OMXV8BgEjqQFGFgLz9cC+nZu555YtDcUWNQuu51lgl5nN5OMUoXNSsOvn7noAqOfGBzf+o3NVpo7PMFpKWF9OSc1IDEZLCVetK/P8B5/zwvR5zBrPRDoG4BrgL5JGi5y0pKjmhrvlVcBv3e3T2M0EvDhdadwwCBK5jUEQghgfTXnp41nma4HEYBEDUvemg8Ae97K0bwAwM3lX5wvg3cjmRkwbLNQCn1bmGUktnt1FEIE0MSrVGqcvLJCHTXQ7AeaA6ei3/gmBBg5WA75qpWCAloa3AiILbflKwGy/ApBLZYnWgrGSMTleJguKCW7J/60vp2zdUG4mwtzYOSAU2UNMLgOfHG+eIQGJGbd/Z4L5esDMlqSfNDEuLNTZtW0DE2OlBnGyBID3zeyCe1vfesDIkkGsMbu7t29k/87NVKo1MjU8IXErz1drfH/rOD+7+eqLKbObd/cqRVZWavKA5FKCaJzv+dEWvjVW4l+fzFKp1hpuP5Ly0xs38fMfTrKunLQqhprfbf0IQC7nO6G0f+cm9t4wwanZBYJgy4YyE2Oli/eXsW62rwFwcvrSi6CkHZUHNYqfG69et5gl3O1t+Yq1UvQmSpEcICem/zhbJ+1SVV7kBDUO+W/WuWR/oyjyK7oSTL06uxO4HZjvZhGSWEfDmwHYLukXZlbvm0rQV4BB0ibgz8AGrwaLKlZyWjgHnAIekbTXzLIiQEgKqgAFPALcBIwDF7oAQF7fZ10CNQ+MOcB/kjTpwCdrBoCkks/Eg8Ah4HNfuMx2eDTzWU39MCfO5dLrnD83D1wPPOrA25oA4HFfl7QHeNjTnwE3LxMCipbJdeCPwK+BzzwjyZcNrQB4F9gGTHg4HJL0oE9AaVUBiOJ+EngscmPzo9zG3c0NPQrsNbPfmdkTwI+Bp3JubBMW5Ujf1L3tYUl7eiHFpMe4fxTY4SvAFPga2A58GL0/dvfTwP1mdsDMjklKPYxOm9l93kg51hQWORBveVNE0cowAx7rhQ+SguK+FCl8XeTGeUusBjwO7DazJ/M2t5llPnvm7z0K3AE85C2wUr6S9l7DtujdiQO/oxc+SHqM+5z0ghubz9gXkdseBe4ws4fM7Kyk8uLrLvlGKI/lupk9DuwGnvQFUBIts+s+VohCoRA+6CbukbRZ0jFJH0n6t59P+tcen0k6K+mQpFclPdDcLl/JWH69z991r6SXJM35WKckfSzpA0nvSToh6baVjmWsrM43YAq421OdnP1PeQn8jsfqh8BXZjYXPQewMeKEdikvBaoeNrnHjTj77wB2AT8Avud/T7qnjboe+1bSObaVdHyBB4BfAS8D7wFve4/uTKtevT8XonB4AtjpudzarZWA+8zspIOXtNsHkLQZ+C5wiwNyq+v1G6BWGAA+WBnYAsy0MTaJFkAhb5ZG3JFJuhv4g3tPM/8E7ypPmdnheAYjnrjoTcuAci0wa2bVy7YxspyxHUIoBf4K3AAstBg/AX5pZv/txoWj8FoWlCKzgPkeQDCzuqcxdblETcysDvwTWN9UOMlr/FeAE13Hb2Ps4Hpk3+Sjy2Sl/f8e1uN5N/dvwAlPb/G76sBTva73V/r8qu25u2KJmc0Cz/qM50XOOPC6mb1W5L5fXwEQFz/AM06EeZYoA09fjg3bvgLAZ9bM7BPg7z7zY147HIn2GBlUD4jlac8E64FnfFtt1fVZ9QG9d5gA7wOveSj8w0MjrLY+a/YJmgMx5eRXKfrLjzX5QqSHgir7JilsKEMZylCGMpSh9CT/A891sWAHlpfdAAAAAElFTkSuQmCC",
+        ico_bow = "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",
+        ico_chev_ud = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACI0lEQVR42u2au07DMBSGa1oGJgqChQVmFiQuAwwIiRdBAvEGbLwDK5fngA2xMHAREi/BxGVE0NvHwDGyopTGCaGOe/4lFmotf1+dKOeYWk2j0Wg0Go1mCAHGgPrIwjtjA5hRAf+BBRaB9TQpMcOPyfgIaPGdC2A6agkCX5fxqYD3gI6M74CpKCX0gW+JAJydEJ+EX+DtDujKuB2dhAzwNvFJGABvgZ+AhwR89SVkhH8DloAJ4D4aCR7wa853pgS22hJ84YGG815QbQl54JNvgJWVkHi99YIvIMEEV9UBx3ngPSXcAjPBFFDOtj+UBX7IteMDn1HCp1wv5flRD6bAAeaBm8RCveAHSLBzvgCbbmEVhARnwVbCcx74PhLS5gzuQWgX3ATOgY288GXO+S874S8bHGXM6caUKMEYY3qhzqnRaDQaTbnFkSmj1K7ckVdZc4cK35DrMjBXdNG25JUdteVWnyHC27J4FXgHHot0cPp0mHaDrAWcomVFSmCKtLEGtNf2grod7APP+eVtJyhXL68PfFsOUuyc+8HcDs59ulD0kCNjY/UV2A61IdLM29XN0VUOtiHi3dou0lKvvIRo4AtIGI8GPoeESfncWTTwnhKugJPE36oPn1FCN+UfJOKB95DQKXKSFIOEuOEHSGg5D7544VMkTAPXzg54ih4+RUID2AEOgNmga/2yj9CG+W5vhizB/uJdYwzaTdVoNBqNRvOf+QIZdOntrTScbAAAAABJRU5ErkJggg==",
+        ico_chev_v = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAACQUlEQVR42u2Zv04UURTGd2a0wZCAhbEzdDaWa2JnwSPwBCarlQm1hfEVqDQUBnqfAwPb2RhrOwMbCxvA3R+F58bD5M7uMjtzZwjfLyF3+DPcc75z9txvZwcDIYQQQgghhBBCCCHETQEyoEi4XwHkfUk+Ty22F6Lr5AtbHwPvXHWylva7Z+tr4KX/WRfJ37d1CPzgH+/971pKftv2+gO8amu/pdoeeA5MLKBzW0dNV8Z12hA4BS75zyh58tbmb4HfFsRfYAZM7fudpirjkt9yYk/dF8BH4IEN4yyVAIelyvvAJsBw1UHlOm0TGDuxA6ETvgMPLbYsxZGX2fVRJKhQlQnwrK4IlkwOrAEnc/Y5A54kPZGCCKZ6LLhw/Q3YvGlw3lcAB6Vq+047baLTVm3PR8CvUlW8CCfWwvkyIljyYeLvR5L3s2a766OwcKfBWWkwAVzY+sW1dbbkcbdb+h8h+cu2TptVRXjhqjOLDKr9EHCVCC75kbt3FhF0txfJ1wj8Q9XxGDE6tYXsWoQ3Fa/bytaNGJ3ySynce9C23W5KhE8LhteOq2KV0YkN07Vlh2mXb4vnTfCYUcrnGJ1wPa5znHYpQm7r1wVG6andM17wd1u9ePtbw8UtMkpHwOdeGp0ERmkWqXa/jE4CozQtdUb/jE4Co0TvjU4Co9R/o9OCUbpw3XB+K4xOC0bJc9x7o9Pk5wf2SO2nDcc9YP1WGJ0mn+1bxTdiz/zvggjF4PonPXcn+djzRSGEEEIIIYQQQgiRiCvWIU2Ji2Ol1wAAAABJRU5ErkJggg==",
+        ico_convert = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEhElEQVR42u2aPYhcVRTHf+e9mc2uy2Y/EANqGhELEYkfzVqkUJAomEKwUrAQtBERIim0CAERLbTWIlgqiIUgJKYKqYwsmkKruKLIguIGze5OnMzMu3+LOS+8HWd3583Ol+YeuMy89+55957/PV/v3gORIkWKFOnWJRv2AJJujmFmGjbfRAAgKQESICtOXlLqAmWD5JsoyidbuF7wlhYFLa7wfvgmSgMkJWYWJD0AvAgcBe4FBPwOXAI+NbPzuZqbmfrlm6RVN1dfJJ2SdEO70yeSloor3wefTRIAufAf+kRbhUn/Kelq4brpv99Imne+j8ryDcMc9mXzkh73Cdb993NJxyXdIWlR0rKkD/xZvtInJB3pg+90N78xNgDcBM5KynyCH+/S/xXvl0m6IulCH3y/SVoYuynkg7u3XnchNiTd7qBU/dccqKr3v1RQ+eCtDJ8kHR2EFiQDwiIB8ok0gb/9XjAzuccOhf5bhSiUt1YJPoCpcXv9bSskaaWwmq93xO6kcL0sacv7/ZFl2Y9Zeb6apMOF8W1kprCTykl6ocNbvyHprsLzg5Kedc8evM/7kp5R27DL8J3ZzR8NPRGSNANMe6KSq3AVOAccATI3iS3gW7++D8gFC8DGL381nvhqtbb60kOLF9OEB3vkuwY8CazmaXM+LTO7NrRM0JE14E3gZWC2wG8ORgLM+/9Q8Avt2QcCCVZryL5eu1Ffv55tpalVqoY9dveB+UOzaVc+v5ePXwc2HfA8G5QD8SVwErja60eU9ar2ZpZJegt4u4yyFJyYAUkriHM/1dlswsxUhSARgmi2Mo7dM83idEIAJR18JcY8DzzlAIR9RwFf+SBpDnjNkc5cuG6tE+DUWwIQBC1BBdFoNNRqNkXIBNAIypn+xdcF2G6t6ebxiH9b7BkiKz3ZSfuDpeqhJy3Yft9fYGq/1/p0SDt1zed2cBh5QGdMnuRNnmzUidBEbUmUkausBqRl0B0DhYFrgNt/6vH3iwkGoeU+7QqwkjvvQWlA/qITwNlenecOgO75zPpT+wrwA/C8mdXcx2pgUcD/rgNPS3oUOAUc86Qk6T2hwiTNYdvlNIMQVAOaASzpXfAp4FfgVeCimTV8y6wnh13pZ+fHzFYk3QlcBxolfYlJ3aOo2nG8UVIJmsAh4GcXvmpmzWFFAXmCsQQsuWkkHZ+1vbTdQljZJmAGONyr3Q8iDGbudCbJ+zf62SlOJvlUaRTz+T8mQhGACEAEIAIQAYgARAAiABGACEAEIAIQAYgARABuHQBGuiHS7SCUMZ8GZUMHoHBIsgl8R7tGoDlGwTPa2+JrwPej2hTNi5feoV2ssOiDlmqFeqKbrY/3HAAWgPfMbANIym6MVvo42Ql+8HBZ0nHgXeB+f9eex+YCm75tNk21vbykJUDZHHufCxQFXANOmtkZrzcubQaVPo+38gLnC5KWgYfdHPY+i0uhUatX6x2DtwApzSANSW8OLwCXzaxW5iRoKDXCk1SeP/K9/ULxVM/v+myH+8+VHz5MVNl8pEiRIkWK9N+ifwAG1ojLHcL1DgAAAABJRU5ErkJggg==",
+        ico_farm = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAADDUlEQVR42u2aMW/TQBiGn++cKqStVCiKUAUDUlnbSkxI/AD+BksqMcEvYScdGPpHmEEC1K60QBlaVAmURmma1PbHkIsShSY5J2nd2PcusazYvufx+c7+bPDx8fHx8fHx8fG58aiqUVWTW/i+ZVFVyRN8wf6+UdX3fb1B8gRf0V7e2XVBpiVcAR+qassuVzMtYQh8bJfbmZYwBr6by0xKcITPpoSE8NmSMCF8NiRMCT/fEhLCx2PEzJeECeCz0xOSwEd2fa2lhycN/eog5NokFGYFLyKhqlaAKhABBvivkTGoAam3+XVUZ1+F0IApL7IB6FXb2HaGQEVVEZFtKyEWEU1VwKTwP+t8LhgKwMLxOd8QtFxi86YlmDTh7Z/iYkDxuMHBaZM9u62OOGFdCVURiYCpniJNmvBdSgVNS4JJG56UJZjbAJ+mBElaxhKR2AW+O5i5wg80SloRrbUl1u3AOCqhlbEjItvdEpvrwCgT1PBeA28d4Dlr8+Oozn7BELjC90u4jGmXSzwu32HDmKHH6pewC7wCmoC6SEh6CQiw1evhowU2I87iuCMq6TylnX3LRUhNO8dyyVOgmMS1SdYmVEReAjvAgjV/pSgFeVBia22JJ+2IC0l2uZkwprVSZPXRMs8Dw4LD2f8EPBeRPwCul4CzALtDtePAtpVQGCbBtlbLi2ysLbHeimi5SBBBLPz9h8s8Czo3S+oA/0JEarZ919ID+iUELhK6o3i5xKaLBBHkMqLdhTedXjbsznAQ/m93kL7WadBKiGctIQ34xNPgwKwggBGRyD6lVfoaNmwMkdMme8cNDooBRe11bdPf7W8KfioBM5QgacFPLWBaCb/POQRkpchqGvCzLIaIqgZ2uTpQxBhaDTpp6JfvNf0Q9V6MjCuXf1TVe4MvV29LRSipBI1j1SjScO7hp5HgWA+8/fDXIGH+4GcoYX7hZyBh/uGnkJAd+AkkZA8+gYTswjtIyD78GAn5gB8iYVdV91T1bi7gBz+MtN8GLucKfsQTZT7Bcwvv4+Pj4+Pj45N2/gELAJsHjNRoZQAAAABJRU5ErkJggg==",
+        ico_fly = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFHElEQVR42u2aTahVVRTHf/ue96FJ+EGTjAqpRAuM1DeIICIi6QOMBkGNGthUGkmDIHIaYg2C0GoUQkUUkYZladSgLMWI0oSMSAPzqU/s+Xy+d+6/QWvX4njveefec9/Nh/sPh325d++11/qvtdfae58LCQkJCQkJCQkJCQkJCQmXQVKQFOao7o26AgY8EXPReEmDZf1mYmiBpE1m/JyJBElZCKEpaQOwoqtokJRZ+6Gkt2NEXOkkxKiVtFHScUnzutLZCXpE/+ClKiH1Pxs/aO1603lrcSl3lPysvV7SKRO4oWuB/fP8iKRRSdOSHvLRXCeRfK7/8EyvSOhVhSkYf8b0PC1pca0E7gRvMqGTvSZhloxvSvrICG7UyqbWrpaUW1hN1yXBRdZdkh43RbMa+nnjL1r7bE+cZMoNS/rZBNcmwXnteUl7ulmnzvi1zvhp8/6kpBW92gzFid60SaZsktzauzslwUgdlPS1pHFJyzpR1kXQYknHnPG5fT4saagnJdsR8JibSDZZbslmpCoJhbD9y2Rt7GC8N35/Qacpa1/uWY5y5XCppDGXZOQYP1OVBBf+m23shKRPqkTADMbLReWjtcpfycR720xaJCErK3uS5ks6aMafMWJXlpHQxvgpp0d0yllJi6qWv6oJIvb7OOpT+K0JLAZ2SxoJIeRtSGiEEATcC9wJXLCxC4Gn2unkjF8C7AZGgGnAR1vT2q+Ac5LiXD0hIAraY5+zFnI8CctKSABYDwST1QAmgXWShoC81RK0vjvbGO91/MwMb0Dv7wWGJf3oqkARcWl863ZhjUIuWWAl9YKF65i1E5LWFBJlcJ+3twh7H/5Nk7G8J+WvJHltaJEHWpGw35GQOUOecNVjzJ5RG/OK6++N31ZivP9+R0+TX5sEdp2kk471MoU8CZHAd1oQcNYi4qikazs03pfk+2aNgIIRWyoo5UlY4k6WJySdd+Efn9MWPevccqli/L/LblZCv5iNzTsrzWNlUeAVP2AXE0+6k9pY4Rk1WdttrjcqGO8JeLob74cur5tySTuBhy1rl006BQwCO4BFwIPA+RZZWsAwcBx4D3iugmyZDSeBW6ysUqX81SLASt79wKeulJWhaX0mrOTNNO9CN6YMkaDNIYQXonNmNQJcScuA74GVHZBwCbhYMq8sWuZXkBe9PAncEUI4ZpufZie2dJswshDCNLDVbWiqzDVUgfShinrlJut9Mz7r1Pg6BOQWBR8Af5qcqiQMlPRtzLDmW+0+t9VJ7F0RYEkmCyGMAm+ZJ6quvXYENM34qt5vAAdDCPss9PO+ERAVtih43ZJbVjEKhmydX7asgHkd6vBqnVxWiwBbb40QwmFgr319yQ4quXlUbZLXeAs9Jmxsu4SX2+9TrvS9a05o9p2AQkXYYkoNW4jHUI7KeVJyO9VlzrAFwBfAH65/HBNrfWayB032ayGEcXfE7gq1roziupO01874twKr7LkNuMGUbRRI3wWsBZab5ydso3RPi/4Ap4CfgF+BQ8APwDeFe4D+E1BIil/aEyPjGuBm4EY7w68BlgK3A78YCavMw4eAfeblI8BvwHfAAdsZHg0hnCuZmyvijay9PB0oO5DYgWi+pAfci5YX7ZxxU8l1WsPNkV3xb6rjW5l2Stux94gdZla3MDaOyebqHzTKiInH6q12ORrJavTb2L6/2wshSFJct7uA3+27uL3mavr/0YCkYRK4uv+FllhISEhISEhISEhI6Dv+BqSzZkVmHm0wAAAAAElFTkSuQmCC",
+        ico_gear = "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",
+        ico_loot = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAEqUlEQVR42u2az2sdVRTHv+e910Qx0Cattrpx0bWmra1RQSi4c+UfIFiwtHbjWqQbBRHciLsm3bnRlTtBUBQVabAWEUXpQkoXgtgkbTdNmpc3Hzdn4HCZJG/mzbxn4xwYZubNzL3n+73nnh/3PqmVVlpppZVWWmmllf+nWJWPgK5/iyTMLJuE8oBJ6gQcAzOjMQKArpkNdlEESVlZRSqAzYqIB/aZWb9WAgAzM4AZSZ9IWpV0TdKMpM/M7PqELOBRSSclPSbpmB9vmtmvQGcYy7QSnXXMLAO+k/RieHRP0m+Sfpf0ixNzQ9KKmW3UBLQj6XFJRyQ97cdxSU9Jmguvbkg6YmZ380Grk+2en98B+sA6sEWxfAkcADpuuiOBB7rAB9v0NQDuu05fA+aEDSW9CjrNhO+6+Zz3Q5KuSnrVzO7UNAr48ZakA5LO+H3XfUJ+9CTd9KnaaWK+dfx8zBnPCkZiHTgaLaauvnNLAq6H/nLJLfF8iFKNhBwB08DNoESWXF8BDtaliJt0168vez85+Cyc+8B8HKwmreAL73gzGY38/CMwO6oyCfilpI8sGf1/gP1xsJogIHeE7xcokt/36yBhG/CbBeafk/C9T5VmRj+aNPCKd3wFOO5gI/iRSBgS/G3geeBDv/+obt+z0xSYd8bn/P5gXSQMCX4NeDZ88ylwoXECQodTwEPJtJgdlYQS4E/laW/49pFJFSNxalQmoQL4niYpqacN06M0CaOC9+9Nk5YqJDxwI98ACfv2DPgKJOwPGd7eAF+ShG+AxeS3Bx/8kCQMkkJqb4HfhYQIeCtJqW/vGfAFJMwBXznYaAGZHzeAE+ME3xkfB/TMbE3Sn2HxNC56SNKKpD/yRc+9MvppPZ+WtOn8/6mOUvq/CH4pcYJZgRPcqnM9YSIpccn09i/gWtUCqo5F17qcm1UsbOaBh4GrZUlIa4lJgj+YklEmty+ZNneTEvwE8MTYp0oA+4yb8RthnaBUYVOhdpjy80ngHvBzeGbjBH8KWAmO7Fx4p1RhU4KEQ/7egreVyzLwZOM+Ia+7gcPA3QAyB3gmrNGVKmyGJOEH4GXPFvO2N/z6YmN7AgWetwdcCEoMtglrpXL7ErVD3AsAuOTbZ51xL4WdS1LZok2LUoXNELVDliRQlyeyKhQWMl7zBCbN7Qe+g/Rc2dw+ONJDwLcFtUOeMC0GZ2pjqwW8szxXny/YZs+87Y/NbBmYNrOtYds3swEwZWYrkt6VNEhqh7yWOArMeds2yfQ2mv1WGLF+2LDsVYg0C8CtYPZbTW3DlYoCQ+T2WTgAzpbYGIlhdrWgaNptG86ajgBd97pFoe5v4L1E6X7ME3YKU9uE2X5oY9GX0YpCZLO5QDD7i97hRuKQ1oAFf+d8otwq8NIw/94oCLObibffXxAim88FcuWd5WXv8H5BqJv281l/dic865QMs697G0tJ5Ikhcn1suUBQbDaQcCuN8+F8DjhdZYkrWNzpsIFiyfJarsOlseUCQYEDwOfAC9tsV3WKrqv0tYMOh4G3x54IbbcvWDSKo5qkt2E76TAKcKuBBJv0X2WL/r3aSiuttNJKK6200korO8u/qcCTRD+MfMIAAAAASUVORK5CYII=",
+        ico_planters = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAFAklEQVR42u2az4scVRDHPzUzu5pNYkwCIWgw4iEihqCysiCasOJ6jYeEgCfjQTwIGv8B9SJEL3rX6FHwIgiCXjyIoEhEVxMjYlCiEjESo2Z1d7v762HqxZdHz872zo+d3XRB0zPdr7urvvXrvaoHNdVUU0011VTTtUq21gWQZC5HAyjMrFj3WpNkkpqSWiX3xterwA1JLUmN5F5T0h2Snpb0jqS7/HpjPWt5u6SDkl6RdFrSotqUSdoauUZXaq2QuRYg9zkNJDi135sHLQO3AzPANHA/sD1mCciAL4C/JNly+WpVFLxpZrmZZfE1D0J9DUCStgEPuMAPA3uAZjSk8KPh5xbwg5llzlPeNwAic9oo6TXgDPAeMGtmc8m45kqtQ1LDzApJe4CPgB3JkCyK+OEIYACcGlh2C0FF0qf6n36U9Iako5JuKbOYssDVxbWQ9Iy/f979O5dUqDNlfj4UWWXfAQjMvepMLSRMXJb0saTnJd0naaIHkN91gTMtjwrn5+6BZYAIgKf8o0Ezix0Yvco6PKpbNzeTtFPSn5FgyxFeki5KurFKBqgKQNPP0/7BvISRzAFJGZ+T9GhIbV0APpqYdTcKfHwuaayq8FVMJQS0s8CcBxol0+qmB1bzwJQB88AG4EiXoBjuHayqGz9/b2aLFWWqBoCj+5sfKQBl724B4z5uUtJmM8tTLXneziVtBu6tyFvuQK8oAzQqTkzM097ZBP1uCy4BNwH7O3w3/N/v44plCFK48OMO9KkKPK3IAuLxpyt+LOTpw13GHU7GLyV4w13uJ+AF4H23rGKQ8/OyTKAKkfrnkB5DVohS34Tf7xT9s+T6V5Iel3TDMBcocSbIKwAQonUmacrfMZZMmKb8fl6SWeJrX7rg48nzNgwAgrZ2lwjWjQJYL0U5vylpi/9+ORpXNgn6QNJMnEaHJniHZepjkmZLgCi65Ovv/D2Tkr6W9IukJ12zRTLDzILgJVPs1a9mOSMzzuRS/prGgkmfuJTN58Ma4HVJ+2LrGxnByxYcERDZEkCEey9KOutWkUfWcUnSCUl7U4sb9apNI7q2z7U3XwJEEPRbSecj1yi8unNzYl1rp6yVmqekva7NS11cI4AyGYqaa7qeF3w1+r9L0nOSfu3g7wGAh9Jn13pRMwVih9cKznWwgOmBFTNGIE60ov+bJT3hS+Q4369PABIgxiLr+D2ZIK0KAEMLNr6azDxQbhuVttzQo21c778mARg1qgGoAagBqAGoAWA0tuasyrygxXD274RDkjrNA3JfBTbaQ640VzSoPQgDA8AFMTPLy0rnkjZwdY+/ADb6/oJiieJL3zdk2AAEv6IxXwTdBtwD3ArcCYz5712RsA3gD9r9BtHef3AOOAmcMbN/0k0aIwVAMPWwQ8SLG0eAKWA3sMWFXPRHFmj3DC1qsLRo9xBjy7xMu/ExC7wNfGhmC/FmilUHIN6PI+lB4Bgw6cL864IGV7BI41bS5CySjlMTuM6PYBkngDe9l9gzCNYP4b22fxw45Iz+HQnca6aJgZkArgc+AZ41s9O9gmB9iPATwFu0NzOdj9rkg6DQF9wKXAAeMbNvegGhF+2Ejx4DDnjQakTpaxBHcIsLtLfJHY9bbEOzgMj0NwGfATs9wA1zMpMDm4ADZnZypdmh1xgw5iluNep48u+eMrOLVTZH1tTnNLjaVdyi1nxNNdVUU0011bQS+g+o5lgG4+SFUwAAAABJRU5ErkJggg==",
+        ico_puff = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAL9ElEQVR42u1afYxc1XX/nXPve2/em5ndnVnbYIOxSBpKVrYxIhAwNos/oGmbDxWYSFFKpUK/4sqtG5o2aYIWN4nUKiIJjUAqpUqRaBN5/kgiEaVIobETBLGx49q46xjbxGtMMLb3e3c+3rv3nv7xZr1rs7veXe9S0syRrmY0H+/e87u/e87vnPeApjWtaU1rWtOa9utq9H8xqUwxLwHy/w4AAQhdXbRz504GgDvvvNPR9u1u0t92dTG6uwlnzlB5yRIplctuoUFZMACkq4t37tzJG3btMhd/t6NUUndXKi39IyMCAAWboyET1a75abn6tuuUSgoAsEBgzDsAO0olNXHnpLNT96rwOmvlFkfuhkRktXOyVDNfmUhKBE0EKxj2mI8B1APgAFt5ybX6h6569tnKBWDMMxA0j1RnADK2uNMbP7RanL3fCH5XRK7La60IBCMCIw6JyPnJhQiKGZ51UADY8zBqDcS5k5r4ebB868ftrf/18XLZjoE89v5dAYCUSooaC3rjjrvvIpLPOMHGnNaq6izqzkFELECSYgQCEUEEYAaSBK5WgyoWHfmemDNniVipIBshIkbsHKy4g07osYFzp55Z2d0dzxcbaD4CHG3f7k6t23QdafV1j+i3CZTuoMCAhAlEk85FBIljcHu7FB74/ST84E2WfB/1w0d48N/+Q9cOHWaOMtZZpyKlyWdC1dr/sU4euuYnP3wuXUMXEyYPqgsKgABMgAOAk513b/WAL/qKW4esdUQkIGKIENwUayMCkgRcLMrSf/5qTS9b4ZBUU1b4kcDW6fS2zwa13XsVZSOItU4AySqtAMDCfeNkZfALt+7ZMzSRgbM1nmuEJ8AdXrs2/8vOu/61oPU/JZDWIWMsqlV2g0PKDQyQjIyMO/u2mRmuVkfbA59M9LIVDkP9BGMAa4HhAYLSUtz6JwllAsA5EBEzkapY4yrWuLzyti4PW3947I7N76Ny2Z7PFgvNgLGdP7huXaFdhf+Z1/qWXpMkENGoJxTcsNJl1qyy5HuIjx7n6ksvKzEG5Ps4zwYiwFpQGMqyp5+o6UWLBcZcCJRzQBDgzU99OqgfOKgoijCRTU5g8lppI65v0LkPXf/j51+eCxP07BWcSM+69QWlwucipW7uTZKEAE9qdbR/5i/j/H33JRP/U9+/T731t12BGxkhCoJxJ0QArUGen76fzBSDgsm/Z4IeNsaGShVbWT13bG3n3VQu75WuLp5KaF3+EejsVAwSx5l/adXezf1JkhCRJ/V43PnKEGF0MB0jAxTceJO94tEv1ymbHd9lEcDz4M71Unz4CKdn3l64+54He+Ysxa8eYwqCKUAgVbXWKqJCxgt2nNq0qR2PPCIyC2bzrFLdrl3m6B2buxZ5/r3n4nrCSnlSrSJYs8rm77vHYHSIwAwolQ6tgeF+ClbdYFs+9jvGVSpp2puwjf3f/HcPtkbI5VLHG87DC2Xg6W95rreP4HkpAERviydMpEaMNZHia5OYvk1EglKJ5xUA6epiKpdtz7oNN2WZP9+fxBZEGkSQxCC8YaUDWCZNyUoBsMjcuNqR9sZ30jlQGCLu/jmf3va5ID5ylBEEQBTC9vdT71ceDYa/86ymbITzesGYdDBfAAQT9GBiTMH3Nh9fv/HPZxMUZxUDHPGjPrNXtdYyTViB581gpkmmaoBQ271XvXngFeVf/z5HQUbiV48p19sHykYAM6RWB6wFLyoKALhzfQSlMJYhGuFcjRrjfFZfPLVp07dRLvc1OCOXBYCUSoq2b7cn1m/YGGrdOZwklonOo0taoX70NQZAkwYz5wAoJMd/QWIM6OKU6FzqqHOoHzjEcALKBKB8Lp2/WoNefpUUt/xRHKzscABQP9TNfU885ZvX3yAKM+k1AIqd2ILvFfrjeCsBjzTUop2XGOCg/tojGodTpZQk30dtz16u//fPGLk2QZKMn2VjgDCEHTjHQ9/5vqbAx6TCqPEZRREol02PjQikXodefrVb+uRjtWjDRqNaW0S1tki0YaNZ+uRjNb38aif1+vhxSFkgRPxnZ9euzVO5bC8VEPlSaY/KZXti/fqlmnD7qDGpwgMgg8PpTrW1ihsYpNMPfT6oHzqgkC8Iomw6cm1ih4fprW2fDUzPySmj+QVAODce8IxFccuDiSosdhjuJ1jbEEr9pAqLXXHLgwmMPQ8AAVR3TrKKrxhV0R0AcKmAqC+V9rBrlyHy78pr3TKQJJaIFKxD64P3J/nf+4jhIJDKi7t139ce907/xd8ELfd+zARrVjv2tMTHXuOh7z7rmROvE+WyuCDVTSvPGjK5vSjBqg6HuELQenyntQbiCgWrOhy3F0WGh9PvRUAgp4nZibkPwPcvLwguWSIN1bUZIJDW4oaG0PaH9yeFLZ+KkVQITpD78IcTVWiTtz79d8HAN5/xSKlGoZOkLMlGM3f+8utbrjsLItz+i87ODMrl+txjQEdHKiqI3mtEIHFMqlCUlns/YhBXCbFJKTsySOFtt9hgzSrLvg/K5UBhCNXWigvU34xFR0Mo9fVR/ZVuhh+JMyb9XATOGMCPpP5KN7u+CTqhAUEiAiK6MrA235BdNGsABCDavt2d6OxsBeQ3YqQFiXga8H1AXFoVEDUqBAb8AC5JINZCrIUzJn0vMrfBjN7Hn/Js/1nmfEHGBBbnC2L7z3Lv4095wnzBf5iIrIgLmaMq+9dfKg5cMg2O1uucC7y8tQ4VY1E/foLyP3pBFe+9J3GjgwQRcK5Nakd/rs6+tIdhHTA0Mj90ZoYcPsLDn/zjzFXbtsTZG1c5ABjd/4J64+tP+EnP60RhCNTH59OK4fs+2kJP1ZzJXFY1KAChs1MdMXyPrdaeTpwEzhjSLS2y4stfiFvuXGcBJfVjR/nE5/4+qBzqZr6oaru8VpMASkFqNYi10IsXCQCYs+eIlAJlMmlsmaAtnDgXKU2er7/EAX315SVLhqfrLtNMWl37Vn/wa22e3jZsjAGzliQBrEO0ZqVTUSQj+w8qV6mCo3D+nL+o9AMIkqSFJnleuj1OJts0FzHziDEv/8PBFbftwA5HIJk1A8Zk5Au/uTafy9jjvuLFdSdCaVBM0a5UAedSx5VaGOcvTo9jzJieOi5kzVVjbl1zcPfu6Zqol5bCPmuQ1VYmUKixAM5GY/MtvPMzcvz85kEAEZJoztVgmj5Kat0rLwwQsDtiJogkkyu3d8+9PhGxAbHUne212v5MACqVy25uOqCrQwgQQ+7h2DkXKeWnJ09mOODAlKbIuY7z881gXhGnmVWr9pQRbP/Avn2DKJV4uoqQZtIGI0D2rr75tyLlfYUIqxQI6YmgaUiYcqhSrUJELl2Xvm1hBBFBmMmAlRq/5jQrbVD/jbq4f1yz/6ffmEl7jGbTCO0C+BMfuO0mEcrVjJn6okqRWCve1Svyi7b+wTPa8/LWGpm8PTwVlZ2EYUjnnv/JQ0Pf/cF+FYbKVqt2OkHDrGx/hfavO/Li8Ex6AbPqCs/ldpSI6NHKmbe00sUkSYRoNgCIy+VynCB7q0+0Gw3BOds7VfPdFqcdKHGpBJSn+dHijg46290tt2/ZUsi//5pXtfYKcwEgm8tydXBg8w/+6uGdHaWS6p7GqRLSNc32ljotUCQmIpKBnp4Ch+74XAHI5bJcqYxuzC++9kciooho3ktKxq+5NQFoAtAEoAlAE4AFLF9pNupviovwrxwARCQiQq3Llw+JQ4/ne0JEs6mXhZmpVqtXVWyPTigwfqUYoIjIgOR7OgzJuZk3DETEZnNZMsbsCZ98zykR4VkC+C54UFLSp8H6+1/L+87bn81mrx0cHEyISE+lCAUQiFittWKtUB9Nbm5btmLfQgLAC3j8BQCKxfcOmjj+eJzEb7a2Fz2tNYmktfvFg4ko35LXfuDbysjony608+/Ms8INB3oO71t2xdIrv+SEPuopbmfF4yV+4zWO41HleS9Wh0cfbl36nt0Lpf/n/HzAHJngGiD8EsADAwMni6aGlZ5HykzoKWQyGWSC8BhF7a8DwI4dOxbc+Xe6V0ciomb4u3dMn+h3aqJGTLCN4DiFg4+MpUtB05rWtKY1rWlNW2j7X2b5qgDEvuOCAAAAAElFTkSuQmCC",
+        ico_safety = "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",
+        ico_search = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAExUlEQVR42u2bz2sdVRTHv+e9RK1JTX9Z6KYLtQiNdqFULEKxKkbFjS6ELgsuBLFE/QMSEFdSXBtF/LEQpbgUrQiKC4tLf0VrW3ChbfBHrGJtk8x83JwLx+vE/HgvffOSOXB5972ZuXO/33vOueecmSc10kgjjTTSSCMbVWytbwD86x5mxromwAG3fOzSzMrseDpmkopeE2LdBm5mRfb7JknX+NfSzC5kx9uSyInqKwKAdgIOXC1pTNIhSfsk7ZE07KcuSPpG0llJn0p6z8xm8jH6SoAB/xwBJoFpli/ngZeBm5N55D6jzsDN7VnAGPBdALYAzPtnkbV4LMnvwFOZn6g9ePP+RAAy7yBLB7hQseqJgNLbfDj2NrCt9iQAbSdhKoAqQj8HPOvtYsUxnIg5738ObI8k19XmJ33ClysAXQZeB44Ae4Gt3nYDjwIvAjMBfJmN9WHYIeq18v55b4X6FkGNR5cx1k7guXB9IiFpwkStSEhOz7396Qx0Wvmno6Z4ayV19n47aVFwoL8GTUj+Yw64vTb+IKj+RHB4Efx4AN5aJqGD3j8Q/EgZxvy4FgSEFdwEnPFJFmGix/28wZU6rkDCeEZo4SSP9pyEYPsPZ6pfAn8DN612kk5s29t0Bh7gWNTAbktrhSHzA5KQVHpYa5LeNbPTHsquOJ73ZMg8DD6WeAlzu9u1pOglAQnY3pDJJVJOuNp3smen8T+RNB+ySUm6QdKQmbEWcUFrmVkewGZJNwaNaEm6JOkzX8VVZ3NmVvp9fpD0vY+PtyFPqNYkfW+tQE0HJY1kZnFR0kxQ244yUzObk/RTGC/d97qeEhAmVF6Boor9j4mo1wQsZL8Nuop2abOhLWlzBfiiZwS482lJuuD2mcgofLJ3hDLYquMMN7Ndkm4Jc2tJ+kvS9FppQmsF9omkM8E2k80fTFtZB/NoO4m3SbrWyU3jn5P0ZyCpp3HAR2ELbPskD3sOX3awTeHgjlbY/Ukzu9SJhnWttA1cD/ycJS0Az8ewdpU5xlgWZaa84J5aZIUhHH6lIhkqgPtWmg8E8DuBc4HYBP5bT656XxgJae0e4A8HHlPYX4C7snT4P0XOkBKneuIurwLF1U/kPla3mkDSgiez4kUsZowDV1WAriLjQeDHRcC/s1qzulJ1geNZGasM1Z0vgce9HDaQXb8beAQ4UVFNSuDPAjuqirBSjx+MhMRnRNIHkvZ7AjMQvHdS2ULSKUnn/fuwpFHf6mL4bB5kDUialfSQmZ0EnpF0q5kdcZOhFs8Wg/1uA97PiqJ5sYRFSuNV554CDvjYT4TzX4rV6LqYQiv0J7MCaf5QZCG0IhQ8inDNW8D2DPxCMLGpOpIQnw7d6Xadr3yZPRnK5QvgcBjz2UyborOtHwn5NgXsA17wre23CsCzwNfAq8D9YWdJVeTXMtBkDrK2JFRtc1uA/cAhbweBHfm+Hp40JW2aykD3BwmBiCWjt1AItUVMqn9JWKTi2w4rbUtds25I6IS4hoSGhIaEhoSGhA5IqHpRcyOR8AYw1FdvnnWJhNT/yrNVW1cELEHCfHjRamTdmcAySEjgt/bF+4ZdJuFNT623bAjwFa/vtIDhDQV+Of9P2FDANyz4RhpppJFGVin/AFdHxbkTGzvOAAAAAElFTkSuQmCC",
+        ico_snow = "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",
+        ico_star = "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",
+        ico_ticket = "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",
+        ico_visual = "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",
+        logo_wing = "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",
+    }
+
+    local b64DecMap = {}
+    do
+        local chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        for i = 1, 64 do b64DecMap[string.byte(chars, i)] = i - 1 end
+    end
+
+    local function decodeBase64(data)
+        local out = {}
+        local n, idx = #data, 1
+        local buf, bits = 0, 0
+        for i = 1, n do
+            local v = b64DecMap[string.byte(data, i)]
+            if v then
+                buf = buf * 64 + v
+                bits = bits + 6
+                if bits >= 8 then
+                    bits = bits - 8
+                    local byte = math.floor(buf / (2 ^ bits)) % 256
+                    out[idx] = string.char(byte)
+                    idx = idx + 1
+                end
+            end
+        end
+        return table.concat(out)
+    end
+
+    local WinterAssetCache = {}
+    local ASSET_FOLDER = "aqumae_winter_v2"
+    if type(isfolder) == "function" and type(makefolder) == "function" then
+        pcall(function() if not isfolder(ASSET_FOLDER) then makefolder(ASSET_FOLDER) end end)
+    end
+
+    local function getAsset(name)
+        if WinterAssetCache[name] ~= nil then return WinterAssetCache[name] end
+        local b64 = WINTER_ASSETS_B64[name]
+        if not b64 then WinterAssetCache[name] = ""; return "" end
+        local uri = ""
+        if type(writefile) == "function" and type(getcustomasset) == "function" then
+            local fpath = ASSET_FOLDER .. "/" .. name .. ".png"
+            pcall(function()
+                if type(isfile) ~= "function" or not isfile(fpath) then
+                    writefile(fpath, decodeBase64(b64))
+                end
+                local okA, res = pcall(getcustomasset, fpath)
+                if okA and type(res) == "string" and res ~= "" then uri = res end
+            end)
+        end
+        WinterAssetCache[name] = uri
+        return uri
+    end
+
+    local function mkIcon(parent, assetName, px, pos, tint, zIdx, anchor)
+        return mk("ImageLabel", {
+            AnchorPoint = anchor or Vector2.new(0, 0),
+            Position = pos or UDim2.fromOffset(0, 0),
+            Size = UDim2.fromOffset(px, px),
+            BackgroundTransparency = 1,
+            Image = getAsset(assetName),
+            ImageColor3 = tint or Color3.fromRGB(255, 255, 255),
+            ScaleType = Enum.ScaleType.Fit,
+            Active = false,
+            ZIndex = zIdx or 11,
+        }, parent)
+    end
+
     local guiParent = getProtectedGuiParent()
 
     local ScreenGui = E.Janitor:Add(mk("ScreenGui", {
@@ -4398,7 +4421,7 @@ do (function()
         ZIndex = 20,
     }, MainWindow)
 
-    -- Неблокирующий слой зимнего декора (сугробы, сосульки, хвойная гирлянда, огоньки)
+    -- Неблокирующий слой зимнего декора (настоящие отрисованные PNG: гирлянда, сугробы, сосульки)
     local WinterDecorLayer = mk("Frame", {
         Name = "WinterDecorLayer",
         Size = UDim2.fromScale(1, 1),
@@ -4412,161 +4435,50 @@ do (function()
 
     local WinterFairyBulbs = {}
     do (function()
-        local function addSnowCap(xScale, xOff, yOff, w, h, rot)
-            local cap = mk("Frame", {
-                Position = UDim2.new(xScale, xOff, 0, yOff),
-                Size = UDim2.fromOffset(w, h),
-                BackgroundColor3 = Color3.fromRGB(238, 248, 255),
-                BackgroundTransparency = 0.08,
-                BorderSizePixel = 0,
-                Rotation = rot or 0,
-                Active = false,
-                ZIndex = 31,
-            }, WinterDecorLayer)
-            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, cap)
-            mk("UIGradient", {
-                Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), Color3.fromRGB(168, 216, 244)),
-                Rotation = 90,
-            }, cap)
-        end
-
-        local function addIcicle(xScale, xOff, yOff, w, h)
-            local ic = mk("Frame", {
-                Position = UDim2.new(xScale, xOff, 0, yOff),
-                Size = UDim2.fromOffset(w, h),
-                BackgroundColor3 = Color3.fromRGB(196, 238, 255),
-                BackgroundTransparency = 0.22,
-                BorderSizePixel = 0,
-                Active = false,
-                ZIndex = 30,
-            }, WinterDecorLayer)
-            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, ic)
-            mk("UIGradient", {
-                Color = ColorSequence.new(Color3.fromRGB(240, 252, 255), Color3.fromRGB(108, 194, 240)),
-                Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 0.72) }),
-                Rotation = 90,
-            }, ic)
-        end
-
-        -- Снежные шапки на верхних углах и нижней кромке
-        addSnowCap(0, -4, -6, 178, 14, -1)
-        addSnowCap(0, 140, -4, 58, 10, 2)
-        addSnowCap(1, -138, -6, 142, 14, 1)
-        addSnowCap(1, -182, -4, 56, 10, -2)
-
-        -- Сосульки по краям и углам
-        addIcicle(0, 14, 4, 4, 18)
-        addIcicle(0, 26, 4, 3, 12)
-        addIcicle(0, 152, 3, 5, 24)
-        addIcicle(0, 162, 3, 3, 14)
-        addIcicle(1, -24, 4, 4, 20)
-        addIcicle(1, -36, 4, 3, 13)
-        addIcicle(1, -116, 4, 4, 16)
-
-        -- Нижний правый сугроб на углу окна
-        local botSnow = mk("Frame", {
-            AnchorPoint = Vector2.new(1, 1),
-            Position = UDim2.new(1, 4, 1, 5),
-            Size = UDim2.fromOffset(118, 13),
-            BackgroundColor3 = Color3.fromRGB(232, 246, 255),
-            BackgroundTransparency = 0.12,
-            BorderSizePixel = 0,
-            Active = false,
-            ZIndex = 31,
-        }, WinterDecorLayer)
-        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, botSnow)
-
-        -- Хвойная гирлянда по центру сверху + красные/золотые/голубые LED-огоньки
-        local garland = mk("Frame", {
+        -- Верхняя хвойная гирлянда с огоньками и сосульками (PNG 420x70)
+        mk("ImageLabel", {
             AnchorPoint = Vector2.new(0.5, 0),
-            Position = UDim2.new(0.5, 0, 0, -11),
-            Size = UDim2.fromOffset(370, 22),
-            BackgroundColor3 = Color3.fromRGB(24, 68, 44),
-            BackgroundTransparency = 0.08,
-            BorderSizePixel = 0,
+            Position = UDim2.new(0.5, 0, 0, -18),
+            Size = UDim2.fromOffset(410, 68),
+            BackgroundTransparency = 1,
+            Image = getAsset("decor_garland"),
+            ScaleType = Enum.ScaleType.Fit,
+            Active = false,
+            ZIndex = 33,
+        }, WinterDecorLayer)
+
+        -- Органические снежные сугробы и ледяные сосульки по углам окна (PNG)
+        mk("ImageLabel", {
+            Position = UDim2.fromOffset(-10, -10),
+            Size = UDim2.fromOffset(224, 48),
+            BackgroundTransparency = 1,
+            Image = getAsset("decor_snow_tl"),
+            ScaleType = Enum.ScaleType.Fit,
             Active = false,
             ZIndex = 32,
         }, WinterDecorLayer)
-        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, garland)
-        mk("UIStroke", { Color = Color3.fromRGB(160, 220, 198), Thickness = 1, Transparency = 0.55 }, garland)
-        mk("UIGradient", {
-            Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0, Color3.fromRGB(18, 56, 38)),
-                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(36, 98, 60)),
-                ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 56, 38)),
-            }),
-        }, garland)
 
-        -- Ветви хвои и снежок на гирлянде
-        for i = 0, 8 do
-            local pine = mk("Frame", {
-                Position = UDim2.fromOffset(12 + i * 40, (i % 2 == 0) and 3 or 6),
-                Size = UDim2.fromOffset(34, 12),
-                BackgroundColor3 = (i % 2 == 0) and Color3.fromRGB(30, 86, 52) or Color3.fromRGB(22, 70, 44),
-                BackgroundTransparency = 0.10,
-                BorderSizePixel = 0,
-                Rotation = (i % 2 == 0) and -8 or 8,
-                Active = false,
-                ZIndex = 33,
-            }, garland)
-            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, pine)
-        end
-
-        -- Сосульки под гирляндой
-        addIcicle(0.5, -118, 8, 4, 22)
-        addIcicle(0.5, -42, 9, 4, 26)
-        addIcicle(0.5, 48, 9, 4, 24)
-        addIcicle(0.5, 114, 8, 4, 20)
-
-        -- Огоньки и шарики гирлянды
-        local bulbColors = {
-            Color3.fromRGB(255, 196, 86),
-            Color3.fromRGB(246, 88, 92),
-            Color3.fromRGB(98, 224, 255),
-            Color3.fromRGB(255, 224, 122),
-            Color3.fromRGB(248, 108, 84),
-        }
-        for i = 1, 11 do
-            local col = bulbColors[((i - 1) % #bulbColors) + 1]
-            local bx = 18 + (i - 1) * 33
-            local by = (i % 2 == 0) and 13 or 7
-            local glow = mk("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromOffset(bx, by),
-                Size = UDim2.fromOffset(15, 15),
-                BackgroundColor3 = col,
-                BackgroundTransparency = 0.68,
-                BorderSizePixel = 0,
-                Active = false,
-                ZIndex = 34,
-            }, garland)
-            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, glow)
-            local core = mk("Frame", {
-                AnchorPoint = Vector2.new(0.5, 0.5),
-                Position = UDim2.fromScale(0.5, 0.5),
-                Size = UDim2.fromOffset(6, 6),
-                BackgroundColor3 = col,
-                BackgroundTransparency = 0.04,
-                BorderSizePixel = 0,
-                Active = false,
-                ZIndex = 35,
-            }, glow)
-            mk("UICorner", { CornerRadius = UDim.new(1, 0) }, core)
-            table.insert(WinterFairyBulbs, { glow = glow, phase = i * 0.65 })
-        end
-
-        -- Красный новогодний бант в центре гирлянды
-        local bow = mk("TextLabel", {
-            AnchorPoint = Vector2.new(0.5, 0.5),
-            Position = UDim2.new(0.5, 0, 0.5, 2),
-            Size = UDim2.fromOffset(26, 22),
+        mk("ImageLabel", {
+            AnchorPoint = Vector2.new(1, 0),
+            Position = UDim2.new(1, 10, 0, -10),
+            Size = UDim2.fromOffset(224, 48),
             BackgroundTransparency = 1,
-            Text = "🎀",
-            Font = Enum.Font.GothamBold,
-            TextSize = 15,
+            Image = getAsset("decor_snow_tr"),
+            ScaleType = Enum.ScaleType.Fit,
             Active = false,
-            ZIndex = 36,
-        }, garland)
+            ZIndex = 32,
+        }, WinterDecorLayer)
+
+        mk("ImageLabel", {
+            AnchorPoint = Vector2.new(1, 1),
+            Position = UDim2.new(1, 8, 1, 10),
+            Size = UDim2.fromOffset(162, 32),
+            BackgroundTransparency = 1,
+            Image = getAsset("decor_snow_br"),
+            ScaleType = Enum.ScaleType.Fit,
+            Active = false,
+            ZIndex = 32,
+        }, WinterDecorLayer)
     end)() end
 
     local BgLayer = mk("Frame", {
@@ -4670,19 +4582,20 @@ do (function()
         ZIndex = 11,
     }, TopBar)
 
-    local TopLogo, TopLogoParts = createLogoMark(TopBar, 30, UDim2.fromOffset(14, 12))
-    TopLogo.ZIndex = 12
-    -- Новогодняя шапка Санты на логотипе
-    mk("TextLabel", {
-        Position = UDim2.fromOffset(10, -7),
-        Size = UDim2.fromOffset(20, 16),
+    local TopLogo = mk("Frame", {
+        Position = UDim2.fromOffset(12, 10),
+        Size = UDim2.fromOffset(34, 34),
         BackgroundTransparency = 1,
-        Text = "🎅",
-        Font = Enum.Font.GothamBold,
-        TextSize = 13,
-        Active = false,
-        ZIndex = 14,
-    }, TopLogo)
+        BorderSizePixel = 0,
+        ZIndex = 12,
+    }, TopBar)
+    local TopLogoImg = mkIcon(TopLogo, "logo_wing", 34, UDim2.fromOffset(0, 0), Color3.fromRGB(255, 255, 255), 13)
+    local TopLogoParts = {
+        stroke = mk("UIStroke", { Color = getTheme().Accent, Thickness = 1, Transparency = 1 }, TopLogo),
+        outerGrad = mk("UIGradient", { Color = ColorSequence.new(getTheme().Accent, getTheme().Accent2) }, TopLogo),
+        diamond = TopLogoImg,
+        dGrad = mk("UIGradient", { Color = ColorSequence.new(getTheme().Accent, getTheme().Accent2) }, TopLogo),
+    }
 
     local BrandTitle = mk("TextLabel", {
         Size = UDim2.fromOffset(112, 18),
@@ -4697,13 +4610,13 @@ do (function()
     }, TopBar)
 
     local VersionPill = mk("TextLabel", {
-        Size = UDim2.fromOffset(114, 13),
+        Size = UDim2.fromOffset(112, 13),
         Position = UDim2.fromOffset(50, 29),
         BackgroundTransparency = 1,
-        Text = "❄ WINTER EDITION ❄",
+        Text = "• WINTER EDITION •",
         Font = Enum.Font.GothamSemibold,
         TextSize = 8,
-        TextColor3 = Color3.fromRGB(142, 218, 252),
+        TextColor3 = Color3.fromRGB(132, 214, 252),
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 12,
     }, TopBar)
@@ -4720,25 +4633,26 @@ do (function()
     }, TopBar)
     local LivePillStroke = mk("UIStroke", { Color = getTheme().Stroke, Thickness = 1, Transparency = 1 }, LivePill)
 
-    -- Широкая ледяная строка поиска с подсказкой [Ctrl+K]
+    -- Широкая ледяная строка поиска с PNG-лупой и подсказкой [Ctrl+K]
     local SearchWrap = mk("Frame", {
         AnchorPoint = Vector2.new(0, 0.5),
         Position = UDim2.new(0, SIDE_W + 14, 0.5, 0),
-        Size = UDim2.new(1, -(SIDE_W + 216), 0, 32),
-        BackgroundColor3 = Color3.fromRGB(16, 24, 38),
-        BackgroundTransparency = 0.14,
+        Size = UDim2.new(1, -(SIDE_W + 220), 0, 32),
+        BackgroundColor3 = Color3.fromRGB(14, 23, 36),
+        BackgroundTransparency = 0.12,
         BorderSizePixel = 0,
         ZIndex = 12,
     }, TopBar)
     mk("UICorner", { CornerRadius = UDim.new(0, 10) }, SearchWrap)
-    local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(122, 196, 236), Thickness = 1.1, Transparency = 0.42 }, SearchWrap)
+    local SearchStroke = mk("UIStroke", { Color = Color3.fromRGB(118, 198, 240), Thickness = 1.1, Transparency = 0.40 }, SearchWrap)
+    mkIcon(SearchWrap, "ico_search", 14, UDim2.new(0, 11, 0.5, 0), Color3.fromRGB(142, 178, 210), 13, Vector2.new(0, 0.5))
 
     local SearchBar = mk("TextBox", {
-        Size = UDim2.new(1, -66, 1, 0),
-        Position = UDim2.fromOffset(12, 0),
+        Size = UDim2.new(1, -92, 1, 0),
+        Position = UDim2.fromOffset(32, 0),
         BackgroundTransparency = 1,
-        PlaceholderText = "🔍  Поиск по функциям...",
-        PlaceholderColor3 = Color3.fromRGB(132, 156, 184),
+        PlaceholderText = "Поиск по функциям...",
+        PlaceholderColor3 = Color3.fromRGB(132, 158, 186),
         Text = "",
         Font = Enum.Font.GothamMedium,
         TextSize = 12,
@@ -4748,52 +4662,56 @@ do (function()
         ZIndex = 13,
     }, SearchWrap)
 
-    mk("TextLabel", {
+    local ctrlHint = mk("TextLabel", {
         AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -10, 0.5, 0),
-        Size = UDim2.fromOffset(52, 18),
-        BackgroundColor3 = Color3.fromRGB(28, 42, 62),
-        BackgroundTransparency = 0.35,
+        Position = UDim2.new(1, -8, 0.5, 0),
+        Size = UDim2.fromOffset(50, 19),
+        BackgroundColor3 = Color3.fromRGB(24, 38, 56),
+        BackgroundTransparency = 0.25,
         Text = "[Ctrl+K]",
         Font = Enum.Font.GothamSemibold,
         TextSize = 9,
-        TextColor3 = Color3.fromRGB(156, 186, 214),
+        TextColor3 = Color3.fromRGB(164, 196, 224),
         Active = false,
         ZIndex = 13,
     }, SearchWrap)
+    mk("UICorner", { CornerRadius = UDim.new(0, 5) }, ctrlHint)
 
-    -- Бейдж AQU-WINTER 2025 справа в TopBar (1:1 со скриншотом)
+    -- Бейдж AQU-WINTER 2025 справа в TopBar (с PNG-снежинкой, без эмодзи)
     local WinterBadge = mk("Frame", {
         AnchorPoint = Vector2.new(1, 0.5),
         Position = UDim2.new(1, -86, 0.5, 0),
-        Size = UDim2.fromOffset(102, 32),
-        BackgroundColor3 = Color3.fromRGB(22, 42, 64),
-        BackgroundTransparency = 0.14,
+        Size = UDim2.fromOffset(106, 32),
+        BackgroundColor3 = Color3.fromRGB(20, 42, 66),
+        BackgroundTransparency = 0.10,
         BorderSizePixel = 0,
         Active = false,
         ZIndex = 12,
     }, TopBar)
     mk("UICorner", { CornerRadius = UDim.new(0, 12) }, WinterBadge)
-    mk("UIStroke", { Color = Color3.fromRGB(168, 232, 255), Thickness = 1.2, Transparency = 0.22 }, WinterBadge)
+    mk("UIStroke", { Color = Color3.fromRGB(164, 228, 255), Thickness = 1.2, Transparency = 0.20 }, WinterBadge)
+    mkIcon(WinterBadge, "ico_snow", 13, UDim2.new(0, 9, 0.5, 0), Color3.fromRGB(158, 230, 255), 13, Vector2.new(0, 0.5))
     mk("TextLabel", {
-        Size = UDim2.new(1, -8, 0, 14),
-        Position = UDim2.fromOffset(4, 3),
+        Size = UDim2.new(1, -26, 0, 13),
+        Position = UDim2.fromOffset(25, 4),
         BackgroundTransparency = 1,
-        Text = "❄ AQU-WINTER",
+        Text = "AQU-WINTER",
         Font = Enum.Font.GothamBold,
         TextSize = 9,
-        TextColor3 = Color3.fromRGB(235, 248, 255),
+        TextColor3 = Color3.fromRGB(238, 249, 255),
+        TextXAlignment = Enum.TextXAlignment.Left,
         Active = false,
         ZIndex = 13,
     }, WinterBadge)
     mk("TextLabel", {
-        Size = UDim2.new(1, -8, 0, 13),
-        Position = UDim2.fromOffset(4, 16),
+        Size = UDim2.new(1, -26, 0, 12),
+        Position = UDim2.fromOffset(25, 17),
         BackgroundTransparency = 1,
-        Text = "❄ 2025 🎄",
-        Font = Enum.Font.GothamBold,
-        TextSize = 9,
-        TextColor3 = Color3.fromRGB(148, 224, 255),
+        Text = "2025 EDITION",
+        Font = Enum.Font.GothamSemibold,
+        TextSize = 8,
+        TextColor3 = Color3.fromRGB(142, 220, 255),
+        TextXAlignment = Enum.TextXAlignment.Left,
         Active = false,
         ZIndex = 13,
     }, WinterBadge)
@@ -5188,11 +5106,19 @@ do (function()
     local Sidebar = mk("Frame", {
         Position = UDim2.fromOffset(0, TOP_H),
         Size = UDim2.new(0, SIDE_W, 1, -TOP_H),
-        BackgroundColor3 = getTheme().Side,
-        BackgroundTransparency = 0.24,
+        BackgroundColor3 = Color3.fromRGB(18, 34, 54),
+        BackgroundTransparency = 0.14,
         BorderSizePixel = 0,
         ZIndex = 8,
     }, WindowShell)
+    mk("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(22, 44, 68)),
+            ColorSequenceKeypoint.new(0.5, Color3.fromRGB(15, 29, 46)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 36, 56)),
+        }),
+        Rotation = 90,
+    }, Sidebar)
 
     local SideSep = mk("Frame", {
         Size = UDim2.new(0, 1, 1, 0),
@@ -5232,69 +5158,47 @@ do (function()
         TextSize = 9, TextColor3 = Color3.fromRGB(132, 158, 188), TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 10,
     }, NavHolder)
 
-    -- Нижний зимний виджет POLLEN с пчелой в шапке Санты и прогресс-баром
+    -- Нижний зимний виджет POLLEN с PNG-пчелой в шапке Санты и органическим инеем
     local SideFoot = mk("Frame", {
         AnchorPoint = Vector2.new(0.5, 1),
         Position = UDim2.new(0.5, 0, 1, -10),
-        Size = UDim2.new(1, -14, 0, 68),
-        BackgroundColor3 = Color3.fromRGB(20, 34, 52),
-        BackgroundTransparency = 0.16,
+        Size = UDim2.new(1, -14, 0, 70),
+        BackgroundColor3 = Color3.fromRGB(20, 38, 58),
+        BackgroundTransparency = 0.12,
         BorderSizePixel = 0,
         ZIndex = 9,
     }, Sidebar)
-    mk("UICorner", { CornerRadius = UDim.new(0, 11) }, SideFoot)
-    local SideFootStroke = mk("UIStroke", { Color = Color3.fromRGB(152, 222, 252), Thickness = 1.1, Transparency = 0.38 }, SideFoot)
-    -- Снежная шапка на виджете Pollen
-    local footSnow = mk("Frame", {
-        Position = UDim2.fromOffset(6, -3),
-        Size = UDim2.new(0.68, 0, 0, 6),
-        BackgroundColor3 = Color3.fromRGB(238, 248, 255),
-        BackgroundTransparency = 0.12,
-        BorderSizePixel = 0,
+    mk("UICorner", { CornerRadius = UDim.new(0, 12) }, SideFoot)
+    local SideFootStroke = mk("UIStroke", { Color = Color3.fromRGB(146, 218, 252), Thickness = 1.15, Transparency = 0.32 }, SideFoot)
+    local footFrost = mk("ImageLabel", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Image = getAsset("decor_card_frost"),
+        ImageTransparency = 0.15,
+        ScaleType = Enum.ScaleType.Stretch,
+        Visible = E.Config.WinterDecor ~= false,
         Active = false,
         ZIndex = 11,
     }, SideFoot)
-    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, footSnow)
 
-    -- Пчела в новогодней шапке (справа сверху виджета)
-    mk("TextLabel", {
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -4, 0, -10),
-        Size = UDim2.fromOffset(24, 24),
-        BackgroundTransparency = 1,
-        Text = "🐝",
-        Font = Enum.Font.GothamBold,
-        TextSize = 18,
-        Active = false,
-        ZIndex = 12,
-    }, SideFoot)
-    mk("TextLabel", {
-        AnchorPoint = Vector2.new(1, 0),
-        Position = UDim2.new(1, -8, 0, -18),
-        Size = UDim2.fromOffset(18, 16),
-        BackgroundTransparency = 1,
-        Text = "🎅",
-        Font = Enum.Font.GothamBold,
-        TextSize = 11,
-        Active = false,
-        ZIndex = 13,
-    }, SideFoot)
+    -- PNG-пчела в шапке Санты (справа сверху виджета)
+    mkIcon(SideFoot, "ico_bee", 34, UDim2.new(1, 4, 0, -14), Color3.fromRGB(255, 255, 255), 14, Vector2.new(1, 0))
 
     local FootTopLbl = mk("TextLabel", {
-        Size = UDim2.new(1, -36, 0, 15),
-        Position = UDim2.fromOffset(9, 8),
+        Size = UDim2.new(1, -40, 0, 15),
+        Position = UDim2.fromOffset(10, 9),
         BackgroundTransparency = 1,
         Text = "POLLEN  0%",
         Font = Enum.Font.GothamBold,
         TextSize = 10,
-        TextColor3 = Color3.fromRGB(242, 248, 255),
+        TextColor3 = Color3.fromRGB(242, 249, 255),
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 10,
     }, SideFoot)
 
     local FootBarBg = mk("Frame", {
-        Size = UDim2.new(1, -18, 0, 6),
-        Position = UDim2.fromOffset(9, 26),
+        Size = UDim2.new(1, -20, 0, 6),
+        Position = UDim2.fromOffset(10, 27),
         BackgroundColor3 = Color3.fromRGB(255, 255, 255),
         BackgroundTransparency = 0.84,
         BorderSizePixel = 0,
@@ -5313,25 +5217,26 @@ do (function()
     mk("UIGradient", { Color = ColorSequence.new(Color3.fromRGB(122, 224, 255), Color3.fromRGB(255, 188, 92)) }, FootBarFill)
 
     local FootCapLbl = mk("TextLabel", {
-        Size = UDim2.new(1, -18, 0, 12),
-        Position = UDim2.fromOffset(9, 34),
+        Size = UDim2.new(1, -20, 0, 12),
+        Position = UDim2.fromOffset(10, 36),
         BackgroundTransparency = 1,
         Text = "0% (0 / 100M)",
         Font = Enum.Font.GothamMedium,
         TextSize = 8,
-        TextColor3 = Color3.fromRGB(162, 192, 220),
+        TextColor3 = Color3.fromRGB(168, 198, 226),
         TextXAlignment = Enum.TextXAlignment.Right,
         ZIndex = 10,
     }, SideFoot)
 
+    mkIcon(SideFoot, "ico_snow", 10, UDim2.fromOffset(10, 52), Color3.fromRGB(148, 218, 255), 11)
     local FootSubLbl = mk("TextLabel", {
-        Size = UDim2.new(1, -16, 0, 13),
-        Position = UDim2.fromOffset(9, 49),
+        Size = UDim2.new(1, -26, 0, 13),
+        Position = UDim2.fromOffset(23, 50),
         BackgroundTransparency = 1,
-        Text = "❄ [F1] Фарм · [F3] AFK",
+        Text = "[F1] Фарм · [F3] AFK",
         Font = Enum.Font.GothamMedium,
         TextSize = 8,
-        TextColor3 = Color3.fromRGB(174, 206, 232),
+        TextColor3 = Color3.fromRGB(178, 210, 238),
         TextXAlignment = Enum.TextXAlignment.Left,
         ZIndex = 10,
     }, SideFoot)
@@ -5373,14 +5278,14 @@ do (function()
     E.UI.RefreshAll = refreshAllControls
 
     local TAB_META = {
-        { id = "FARM",     label = "Фарм",       tag = "◆" },
-        { id = "PLANTERS", label = "Плантеры",   tag = "🌱" },
-        { id = "LOOT",     label = "Лут и Мобы", tag = "⚔" },
-        { id = "CONVERT",  label = "Сдача",      tag = "🎁" },
-        { id = "BOOST",    label = "Бусты",      tag = "🚀" },
-        { id = "MOVE",     label = "Полёт",      tag = "⏏" },
-        { id = "SAFETY",   label = "Защита",     tag = "🛡" },
-        { id = "VISUAL",   label = "Дизайн",     tag = "🎨" },
+        { id = "FARM",     label = "Фарм",       icon = "ico_farm" },
+        { id = "PLANTERS", label = "Плантеры",   icon = "ico_planters" },
+        { id = "LOOT",     label = "Лут и Мобы", icon = "ico_loot" },
+        { id = "CONVERT",  label = "Сдача",      icon = "ico_convert" },
+        { id = "BOOST",    label = "Бусты",      icon = "ico_boost" },
+        { id = "MOVE",     label = "Полёт",      icon = "ico_fly" },
+        { id = "SAFETY",   label = "Защита",     icon = "ico_safety" },
+        { id = "VISUAL",   label = "Дизайн",     icon = "ico_visual" },
     }
 
     local Pages, NavButtons = {}, {}
@@ -5428,12 +5333,12 @@ do (function()
                 local isAct = (meta.id == id)
                 if isAct then BreadcrumbLbl.Text = "/  " .. string.upper(meta.label) .. "  •  GUARD ON" end
                 tw(nb.btn, 0.18, {
-                    BackgroundColor3 = isAct and Color3.fromRGB(168, 76, 52) or T.Card,
-                    BackgroundTransparency = isAct and 0.18 or 1.0,
+                    BackgroundColor3 = isAct and Color3.fromRGB(178, 82, 56) or T.Card,
+                    BackgroundTransparency = isAct and 0.14 or 1.0,
                 })
-                tw(nb.st, 0.18, { Transparency = isAct and 0.15 or 1.0, Color = isAct and Color3.fromRGB(255, 184, 146) or T.Accent })
-                tw(nb.lbl, 0.18, { TextColor3 = isAct and Color3.fromRGB(255, 248, 242) or T.Muted })
-                tw(nb.ico, 0.18, { TextColor3 = isAct and Color3.fromRGB(255, 214, 176) or T.Muted })
+                tw(nb.st, 0.18, { Transparency = isAct and 0.12 or 1.0, Color = isAct and Color3.fromRGB(255, 192, 152) or T.Accent })
+                tw(nb.lbl, 0.18, { TextColor3 = isAct and Color3.fromRGB(255, 250, 245) or Color3.fromRGB(168, 194, 220) })
+                tw(nb.ico, 0.18, { ImageColor3 = isAct and Color3.fromRGB(255, 232, 206) or Color3.fromRGB(146, 180, 212) })
                 if nb.bow then nb.bow.Visible = isAct and (E.Config.WinterDecor ~= false) end
                 if nb.snow then nb.snow.Visible = isAct and (E.Config.WinterDecor ~= false) end
             end
@@ -5532,39 +5437,28 @@ do (function()
         local isAct = (meta.id == ActiveTabId)
         local yOff = (idx <= 5) and (18 + (idx - 1) * 36) or (226 + (idx - 6) * 36)
         local btn = mk("TextButton", {
-            Size = UDim2.new(1, 0, 0, 33),
+            Size = UDim2.new(1, 0, 0, 34),
             Position = UDim2.fromOffset(0, yOff),
-            BackgroundColor3 = isAct and Color3.fromRGB(168, 76, 52) or T.Card,
-            BackgroundTransparency = isAct and 0.18 or 1.0,
+            BackgroundColor3 = isAct and Color3.fromRGB(178, 82, 56) or T.Card,
+            BackgroundTransparency = isAct and 0.14 or 1.0,
             Text = "",
             AutoButtonColor = false,
             ZIndex = 10,
         }, NavHolder)
-        mk("UICorner", { CornerRadius = UDim.new(0, 9) }, btn)
-        local btnSt = mk("UIStroke", { Color = isAct and Color3.fromRGB(255, 184, 146) or T.Accent, Thickness = 1.1, Transparency = isAct and 0.15 or 1.0 }, btn)
-        local snowCap = mk("Frame", {
-            Position = UDim2.fromOffset(8, -2),
-            Size = UDim2.new(0.62, 0, 0, 4),
-            BackgroundColor3 = Color3.fromRGB(240, 250, 255),
-            BackgroundTransparency = 0.14,
-            BorderSizePixel = 0,
-            Visible = isAct and (E.Config.WinterDecor ~= false),
-            Active = false,
-            ZIndex = 12,
-        }, btn)
-        mk("UICorner", { CornerRadius = UDim.new(1, 0) }, snowCap)
-        local bowLbl = mk("TextLabel", {
-            AnchorPoint = Vector2.new(1, 0.5),
-            Position = UDim2.new(1, -4, 0.5, -2),
-            Size = UDim2.fromOffset(18, 18),
+        mk("UICorner", { CornerRadius = UDim.new(0, 10) }, btn)
+        local btnSt = mk("UIStroke", { Color = isAct and Color3.fromRGB(255, 192, 152) or T.Accent, Thickness = 1.15, Transparency = isAct and 0.12 or 1.0 }, btn)
+        local snowCap = mk("ImageLabel", {
+            Size = UDim2.fromScale(1, 1),
             BackgroundTransparency = 1,
-            Text = "🎀",
-            Font = Enum.Font.GothamBold,
-            TextSize = 12,
+            Image = getAsset("decor_card_frost"),
+            ImageTransparency = 0.18,
+            ScaleType = Enum.ScaleType.Stretch,
             Visible = isAct and (E.Config.WinterDecor ~= false),
             Active = false,
-            ZIndex = 12,
+            ZIndex = 11,
         }, btn)
+        local bowLbl = mkIcon(btn, "ico_bow", 22, UDim2.new(1, 3, 0.5, -1), Color3.fromRGB(255, 255, 255), 13, Vector2.new(1, 0.5))
+        bowLbl.Visible = isAct and (E.Config.WinterDecor ~= false)
         local matchDot = mk("Frame", {
             AnchorPoint = Vector2.new(1, 0.5),
             Position = UDim2.new(1, -8, 0.5, 0),
@@ -5576,38 +5470,36 @@ do (function()
             ZIndex = 12,
         }, btn)
         mk("UICorner", { CornerRadius = UDim.new(1, 0) }, matchDot)
-        local ico = mk("TextLabel", {
-            Size = UDim2.fromOffset(22, 33), Position = UDim2.fromOffset(10, 0),
-            BackgroundTransparency = 1, Text = meta.tag, Font = Enum.Font.GothamBold,
-            TextSize = 12, TextColor3 = isAct and Color3.fromRGB(255, 214, 176) or T.Muted, ZIndex = 11,
-        }, btn)
+        local ico = mkIcon(btn, meta.icon, 16, UDim2.new(0, 11, 0.5, 0), isAct and Color3.fromRGB(255, 232, 206) or Color3.fromRGB(146, 180, 212), 12, Vector2.new(0, 0.5))
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(34, 0),
+            Size = UDim2.new(1, -46, 1, 0), Position = UDim2.fromOffset(34, 0),
             BackgroundTransparency = 1, Text = meta.label, Font = Enum.Font.GothamSemibold,
-            TextSize = 12, TextColor3 = isAct and Color3.fromRGB(255, 248, 242) or T.Muted,
-            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 11,
+            TextSize = 12, TextColor3 = isAct and Color3.fromRGB(255, 250, 245) or Color3.fromRGB(168, 194, 220),
+            TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 12,
         }, btn)
         btn.MouseEnter:Connect(function()
             if ActiveTabId ~= meta.id then
                 tw(btn, 0.14, { BackgroundTransparency = 0.45 })
-                tw(lbl, 0.14, { TextColor3 = getTheme().Text })
+                tw(lbl, 0.14, { TextColor3 = Color3.fromRGB(238, 248, 255) })
+                tw(ico, 0.14, { ImageColor3 = Color3.fromRGB(218, 238, 255) })
             end
         end)
         btn.MouseLeave:Connect(function()
             if ActiveTabId ~= meta.id then
                 tw(btn, 0.14, { BackgroundTransparency = 1.0 })
-                tw(lbl, 0.14, { TextColor3 = getTheme().Muted })
+                tw(lbl, 0.14, { TextColor3 = Color3.fromRGB(168, 194, 220) })
+                tw(ico, 0.14, { ImageColor3 = Color3.fromRGB(146, 180, 212) })
             end
         end)
         btn.MouseButton1Click:Connect(function() selectTab(meta.id); if SearchBar.Text ~= "" then applySearchFilter() end end)
         NavButtons[meta.id] = { btn = btn, st = btnSt, ico = ico, lbl = lbl, bow = bowLbl, snow = snowCap, matchDot = matchDot }
         onTheme(function(nt)
             local act = (ActiveTabId == meta.id)
-            btn.BackgroundColor3 = act and Color3.fromRGB(168, 76, 52) or nt.Card
-            btnSt.Color = act and Color3.fromRGB(255, 184, 146) or nt.Accent
-            btnSt.Transparency = act and 0.15 or 1.0
-            lbl.TextColor3 = act and Color3.fromRGB(255, 248, 242) or nt.Muted
-            ico.TextColor3 = act and Color3.fromRGB(255, 214, 176) or nt.Muted
+            btn.BackgroundColor3 = act and Color3.fromRGB(178, 82, 56) or nt.Card
+            btnSt.Color = act and Color3.fromRGB(255, 192, 152) or nt.Accent
+            btnSt.Transparency = act and 0.12 or 1.0
+            lbl.TextColor3 = act and Color3.fromRGB(255, 250, 245) or Color3.fromRGB(168, 194, 220)
+            ico.ImageColor3 = act and Color3.fromRGB(255, 232, 206) or Color3.fromRGB(146, 180, 212)
         end)
     end
 
@@ -5643,21 +5535,22 @@ do (function()
         box:SetAttribute("IsSectionHeader", true)
 
         local lbl = mk("TextLabel", {
-            Size = UDim2.new(1, -38, 0, 20), Position = UDim2.fromOffset(4, 2),
-            BackgroundTransparency = 1, Text = title .. " ❄",
+            Size = UDim2.new(1, -56, 0, 20), Position = UDim2.fromOffset(22, 2),
+            BackgroundTransparency = 1, Text = title,
             Font = Enum.Font.GothamBold, TextSize = 14, TextColor3 = T.Accent,
             TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 9,
         }, box)
+        mkIcon(box, "ico_snow", 13, UDim2.fromOffset(4, 5), Color3.fromRGB(142, 218, 255), 9)
 
         local chevBtn = mk("TextButton", {
             AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -4, 0.5, 0),
-            Size = UDim2.fromOffset(24, 24),
-            BackgroundColor3 = Color3.fromRGB(22, 32, 48), BackgroundTransparency = 0.25,
-            Text = "↕", Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = T.Accent,
-            AutoButtonColor = false, ZIndex = 10,
+            Size = UDim2.fromOffset(26, 26),
+            BackgroundColor3 = Color3.fromRGB(20, 32, 48), BackgroundTransparency = 0.20,
+            Text = "", AutoButtonColor = false, ZIndex = 10,
         }, box)
         mk("UICorner", { CornerRadius = UDim.new(0, 7) }, chevBtn)
-        local chevStroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.65 }, chevBtn)
+        local chevStroke = mk("UIStroke", { Color = T.Stroke, Thickness = 1, Transparency = 0.62 }, chevBtn)
+        local chevIco = mkIcon(chevBtn, "ico_chev_ud", 12, UDim2.fromScale(0.5, 0.5), T.Accent, 11, Vector2.new(0.5, 0.5))
 
         local sub = nil
         if subtitle then
@@ -5671,8 +5564,8 @@ do (function()
 
         local function syncChev()
             local isCol = E.Config.CollapsedSections and E.Config.CollapsedSections[sid] == true
-            chevBtn.Text = isCol and "▸" or "↕"
-            chevBtn.TextColor3 = isCol and getTheme().Muted or getTheme().Accent
+            chevIco.Rotation = isCol and 90 or 0
+            chevIco.ImageColor3 = isCol and getTheme().Muted or getTheme().Accent
         end
         syncChev()
 
@@ -5723,47 +5616,37 @@ do (function()
                     mk("UICorner", { CornerRadius = UDim.new(0, 12) }, card)
                     local st = mk("UIStroke", { Color = pr.idleBorder or Color3.fromRGB(118, 206, 248), Thickness = 1.3, Transparency = 0.32 }, card)
 
-                    -- Снежная кромка сверху карточки
-                    local snow = mk("Frame", {
-                        Position = UDim2.fromOffset(10, -2),
-                        Size = UDim2.new(0.42, 0, 0, 4),
-                        BackgroundColor3 = Color3.fromRGB(238, 248, 255),
-                        BackgroundTransparency = 0.14,
-                        BorderSizePixel = 0,
+                    -- Органический иней и снежная кромка (PNG, без белых полосок)
+                    local snow = mk("ImageLabel", {
+                        Size = UDim2.fromScale(1, 1),
+                        BackgroundTransparency = 1,
+                        Image = getAsset("decor_card_frost"),
+                        ImageTransparency = 0.22,
+                        ScaleType = Enum.ScaleType.Stretch,
                         Visible = E.Config.WinterDecor ~= false,
                         Active = false,
                         ZIndex = 12,
                     }, card)
-                    mk("UICorner", { CornerRadius = UDim.new(1, 0) }, snow)
 
-                    -- Иконка в стеклянном квадрате слева
+                    -- PNG-иконка в стеклянном квадрате слева
                     local icoBox = mk("Frame", {
                         AnchorPoint = Vector2.new(0, 0.5),
-                        Position = UDim2.new(0, 11, 0.5, 0),
-                        Size = UDim2.fromOffset(36, 36),
-                        BackgroundColor3 = pr.iconBg or Color3.fromRGB(30, 46, 68),
-                        BackgroundTransparency = 0.18,
+                        Position = UDim2.new(0, 12, 0.5, 0),
+                        Size = UDim2.fromOffset(38, 38),
+                        BackgroundColor3 = pr.iconBg or Color3.fromRGB(26, 44, 68),
+                        BackgroundTransparency = 0.14,
                         BorderSizePixel = 0,
                         Active = false,
                         ZIndex = 10,
                     }, card)
-                    mk("UICorner", { CornerRadius = UDim.new(0, 9) }, icoBox)
-                    local icoSt = mk("UIStroke", { Color = pr.idleBorder or Color3.fromRGB(130, 212, 248), Thickness = 1, Transparency = 0.35 }, icoBox)
-                    mk("TextLabel", {
-                        Size = UDim2.fromScale(1, 1),
-                        BackgroundTransparency = 1,
-                        Text = pr.icon or "★",
-                        Font = Enum.Font.GothamBold,
-                        TextSize = 18,
-                        TextColor3 = pr.iconColor or Color3.fromRGB(245, 250, 255),
-                        Active = false,
-                        ZIndex = 11,
-                    }, icoBox)
+                    mk("UICorner", { CornerRadius = UDim.new(0, 10) }, icoBox)
+                    local icoSt = mk("UIStroke", { Color = pr.idleBorder or Color3.fromRGB(130, 212, 248), Thickness = 1.1, Transparency = 0.30 }, icoBox)
+                    mkIcon(icoBox, pr.iconAsset or "ico_star", 24, UDim2.fromScale(0.5, 0.5), pr.iconColor or Color3.fromRGB(255, 255, 255), 11, Vector2.new(0.5, 0.5))
 
                     -- Заголовок и подзаголовок
                     local tLbl = mk("TextLabel", {
-                        Position = UDim2.fromOffset(55, 16),
-                        Size = UDim2.new(1, -110, 0, 18),
+                        Position = UDim2.fromOffset(58, 16),
+                        Size = UDim2.new(1, -148, 0, 18),
                         BackgroundTransparency = 1,
                         Text = pr.title,
                         Font = Enum.Font.GothamBold,
@@ -5775,26 +5658,26 @@ do (function()
                         ZIndex = 10,
                     }, card)
                     local sLbl = mk("TextLabel", {
-                        Position = UDim2.fromOffset(55, 36),
-                        Size = UDim2.new(1, -86, 0, 14),
+                        Position = UDim2.fromOffset(58, 36),
+                        Size = UDim2.new(1, -92, 0, 14),
                         BackgroundTransparency = 1,
                         Text = pr.subtitle,
                         Font = Enum.Font.GothamMedium,
                         TextSize = 10,
-                        TextColor3 = Color3.fromRGB(168, 190, 214),
+                        TextColor3 = Color3.fromRGB(168, 192, 218),
                         TextXAlignment = Enum.TextXAlignment.Left,
                         TextTruncate = Enum.TextTruncate.AtEnd,
                         Active = false,
                         ZIndex = 10,
                     }, card)
 
-                    -- Бейдж в правом верхнем углу (ACTIVE / RECOMMENDED / EVENT MODE / FARM TIX)
+                    -- Чистый бейдж в правом верхнем углу (без эмодзи)
                     local badge = mk("TextLabel", {
                         AnchorPoint = Vector2.new(1, 0),
-                        Position = UDim2.new(1, -8, 0, 7),
-                        Size = UDim2.fromOffset(88, 16),
-                        BackgroundColor3 = Color3.fromRGB(16, 26, 40),
-                        BackgroundTransparency = 0.22,
+                        Position = UDim2.new(1, -9, 0, 8),
+                        Size = UDim2.fromOffset(86, 17),
+                        BackgroundColor3 = Color3.fromRGB(16, 28, 44),
+                        BackgroundTransparency = 0.18,
                         Text = pr.badge or "",
                         Font = Enum.Font.GothamBold,
                         TextSize = 8,
@@ -5803,7 +5686,7 @@ do (function()
                         ZIndex = 11,
                     }, card)
                     mk("UICorner", { CornerRadius = UDim.new(1, 0) }, badge)
-                    local badgeSt = mk("UIStroke", { Color = Color3.fromRGB(130, 206, 246), Thickness = 1, Transparency = 0.45 }, badge)
+                    local badgeSt = mk("UIStroke", { Color = Color3.fromRGB(130, 206, 246), Thickness = 1, Transparency = 0.42 }, badge)
 
                     -- Индикатор активности (горящая точка справа снизу)
                     local led = mk("Frame", {
@@ -5825,23 +5708,23 @@ do (function()
                         snow.Visible = E.Config.WinterDecor ~= false
                         led.Visible = isAct
                         if isAct then
-                            card.BackgroundColor3 = Color3.fromRGB(58, 34, 30)
-                            st.Color = Color3.fromRGB(252, 166, 114)
-                            st.Transparency = 0.12
-                            icoBox.BackgroundColor3 = Color3.fromRGB(142, 68, 52)
-                            icoSt.Color = Color3.fromRGB(255, 190, 148)
-                            badge.Text = "🎄 ACTIVE"
-                            badge.BackgroundColor3 = Color3.fromRGB(66, 36, 28)
-                            badge.TextColor3 = Color3.fromRGB(255, 212, 142)
-                            badgeSt.Color = Color3.fromRGB(248, 162, 106)
+                            card.BackgroundColor3 = Color3.fromRGB(64, 34, 28)
+                            st.Color = Color3.fromRGB(255, 172, 118)
+                            st.Transparency = 0.08
+                            icoBox.BackgroundColor3 = Color3.fromRGB(148, 70, 50)
+                            icoSt.Color = Color3.fromRGB(255, 194, 152)
+                            badge.Text = "ACTIVE"
+                            badge.BackgroundColor3 = Color3.fromRGB(78, 40, 30)
+                            badge.TextColor3 = Color3.fromRGB(255, 218, 148)
+                            badgeSt.Color = Color3.fromRGB(252, 168, 112)
                         else
-                            card.BackgroundColor3 = Color3.fromRGB(20, 30, 46)
+                            card.BackgroundColor3 = Color3.fromRGB(18, 30, 48)
                             st.Color = pr.idleBorder or Color3.fromRGB(118, 206, 248)
-                            st.Transparency = 0.32
-                            icoBox.BackgroundColor3 = pr.iconBg or Color3.fromRGB(30, 46, 68)
+                            st.Transparency = 0.28
+                            icoBox.BackgroundColor3 = pr.iconBg or Color3.fromRGB(26, 44, 68)
                             icoSt.Color = pr.idleBorder or Color3.fromRGB(130, 212, 248)
                             badge.Text = pr.badge or ""
-                            badge.BackgroundColor3 = Color3.fromRGB(16, 28, 44)
+                            badge.BackgroundColor3 = Color3.fromRGB(16, 28, 46)
                             badge.TextColor3 = Color3.fromRGB(214, 236, 255)
                             badgeSt.Color = pr.idleBorder or Color3.fromRGB(118, 206, 248)
                         end
@@ -6141,11 +6024,7 @@ do (function()
             TextSize = 11, TextColor3 = Color3.fromRGB(255, 224, 206), TextXAlignment = Enum.TextXAlignment.Left,
             TextTruncate = Enum.TextTruncate.AtEnd, Active = false, ZIndex = 11,
         }, valPill)
-        local arrow = mk("TextLabel", {
-            Size = UDim2.fromOffset(20, 28), Position = UDim2.new(1, -22, 0, 0),
-            BackgroundTransparency = 1, Text = "▾", Font = Enum.Font.GothamBold,
-            TextSize = 12, TextColor3 = T.Accent, Active = false, ZIndex = 11,
-        }, valPill)
+        local arrow = mkIcon(valPill, "ico_chev_v", 12, UDim2.new(1, -14, 0.5, 0), T.Accent, 11, Vector2.new(0.5, 0.5))
 
         local searchBox = nil
         if hasSearch then
@@ -6169,7 +6048,7 @@ do (function()
         local optBtns = {}
         local function toggleOpen(forceState)
             open = (forceState ~= nil) and forceState or (not open)
-            arrow.Text = open and "▴" or "▾"
+            tw(arrow, 0.18, { Rotation = open and 180 or 0 })
             tw(wrap, 0.20, { Size = UDim2.new(1, 0, 0, open and openH or headerH) })
             task.delay(0.21, function() refreshPageCanvas(page) end)
         end
@@ -6210,7 +6089,7 @@ do (function()
         table.insert(UIRefreshers, function() vLbl.Text = tostring(getVal()) end)
         onTheme(function(nt)
             wrap.BackgroundColor3 = nt.Card; stroke.Color = nt.Stroke
-            tLbl.TextColor3 = nt.Text; vLbl.TextColor3 = nt.Accent; arrow.TextColor3 = nt.Muted
+            tLbl.TextColor3 = nt.Text; valPillSt.Color = nt.Accent; arrow.ImageColor3 = nt.Accent
             listSf.ScrollBarImageColor3 = nt.Accent
             if searchBox then searchBox.BackgroundColor3 = nt.Side; searchBox.TextColor3 = nt.Text end
             for _, it in ipairs(optBtns) do it.btn.BackgroundColor3 = nt.Side; it.btn.TextColor3 = nt.Text end
@@ -6261,53 +6140,16 @@ do (function()
     -- TAB 1: FARM
     do (function()
         local p = Pages.FARM
-        AddSection(p, "Быстрые пресеты", "Blue Hive · Грибы Pro · Полная синергия", "FARM_PRESETS")
+        AddSection(p, "Пресет фарма", "Голубика и максимально сильный фарм", "FARM_PRESETS")
         AddPresetGrid(p, {
             {
-                id = "DEFAULT_BLUE",
-                icon = "⚙",
-                title = "ПРИМЕНИТЬ КФГ",
-                subtitle = "Blue + Тикеты / Star Treat",
-                badge = "🎄 ACTIVE",
-                idleBorder = Color3.fromRGB(248, 162, 108),
-                iconBg = Color3.fromRGB(98, 52, 42),
-            },
-            {
-                id = "BLUE_HIVE",
-                icon = "★",
-                title = "OPTIMAL BLUE HIVE",
-                subtitle = "Оптимальный Blue Hive пресет",
-                badge = "❄ RECOMMENDED",
-                idleBorder = Color3.fromRGB(118, 206, 248),
-                iconBg = Color3.fromRGB(26, 56, 86),
-                iconColor = Color3.fromRGB(255, 212, 86),
-            },
-            {
-                id = "PUFFSHROOM_PRO",
-                icon = "🍄",
-                title = "PUFFSHROOM PRO",
-                subtitle = "Режим охоты на грибы",
-                badge = "🍄 EVENT MODE",
-                idleBorder = Color3.fromRGB(152, 198, 232),
-                iconBg = Color3.fromRGB(36, 46, 66),
-            },
-            {
-                id = "MAX_TICKETS",
-                icon = "🎫",
-                title = "MAX TICKETS",
-                subtitle = "Максимум тикетов",
-                badge = "💎 FARM TIX",
-                idleBorder = Color3.fromRGB(108, 224, 248),
-                iconBg = Color3.fromRGB(24, 62, 82),
-            },
-            {
                 id = "HONEY_BLUEBERRY",
-                icon = "🫐",
+                iconAsset = "ico_berry",
                 title = "HONEY + BLUEBERRY",
                 subtitle = "Максимум мёда и голубики (Pine Tree + Blue Clay)",
-                badge = "🫐 BLUEBERRY",
+                badge = "BLUEBERRY",
                 idleBorder = Color3.fromRGB(114, 192, 255),
-                iconBg = Color3.fromRGB(24, 48, 86),
+                iconBg = Color3.fromRGB(22, 46, 86),
             },
         })
 
@@ -6868,6 +6710,7 @@ do (function()
         AddSection(p, "Зимнее оформление (Winter Edition)", "Гирлянда, сосульки и падающий снег — можно отключить для макс. FPS", "VISUAL_WINTER")
         AddToggle(p, "Зимний декор (гирлянда, сосульки, сугробы)", "Не блокирует клики — отключай при необходимости", "WinterDecor", function(on)
             WinterDecorLayer.Visible = on
+            footFrost.Visible = on
             refreshAllControls()
             selectTab(ActiveTabId)
         end)
@@ -6975,7 +6818,7 @@ do (function()
             if MainWindow.Visible then
                 Blob1.Position = UDim2.fromScale(0.22 + math.sin(t * 0.45) * 0.08, 0.22 + math.cos(t * 0.35) * 0.08)
                 Blob2.Position = UDim2.fromScale(0.78 + math.cos(t * 0.40) * 0.08, 0.76 + math.sin(t * 0.32) * 0.08)
-                TopLogoParts.diamond.Rotation = 45 + math.sin(t * 1.4) * 6
+                TopLogoParts.diamond.Rotation = math.sin(t * 1.4) * 3
 
                 if WinterDecorLayer.Visible then
                     for _, b in ipairs(WinterFairyBulbs) do
